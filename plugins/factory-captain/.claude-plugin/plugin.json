@@ -1,0 +1,6 @@
+{
+  "name": "factory-captain",
+  "version": "0.0.1",
+  "description": "Skills for the captain session that drives agent-kernel: requirements, plans, tickets, PR reviews and session memory.",
+  "keywords": ["agent-kernel", "captain", "planning", "review"]
+}

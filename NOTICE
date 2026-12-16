@@ -1,0 +1,18 @@
+This repository contains modified copies of skills from these projects. Each
+is under the MIT License. registry.json records the upstream path and commit
+for every copied skill.
+
+relay
+  Copyright (c) 2026 Ronak Nathani
+  Skills: clarify, plan, implement, simplify, validate, pr-fix
+
+mattpocock/skills (https://github.com/mattpocock/skills)
+  Copyright (c) 2026 Matt Pocock
+  Skills: diagnosing-bugs, grill-me (from grilling), to-tickets
+
+firstmate (https://github.com/kunchenguid/firstmate)
+  Copyright (c) 2026 Kun Chen
+  Skills: stow, diagnostic-reasoning, validation-supervision
+
+The full MIT License text is in LICENSE. The same terms apply to each project
+above, with its own copyright line.

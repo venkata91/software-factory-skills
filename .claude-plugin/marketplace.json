@@ -1,0 +1,21 @@
+{
+  "name": "software-factory-skills",
+  "owner": {
+    "name": "venkata91"
+  },
+  "metadata": {
+    "description": "The skills agent-kernel's software factory runs on."
+  },
+  "plugins": [
+    {
+      "name": "factory-worker",
+      "source": "./plugins/factory-worker",
+      "description": "Skills for agent-kernel workers: implement, simplify, validate, pr-fix, diagnosing-bugs."
+    },
+    {
+      "name": "factory-captain",
+      "source": "./plugins/factory-captain",
+      "description": "Skills for the captain session: clarify, plan, PR review, ticketing and memory."
+    }
+  ]
+}
