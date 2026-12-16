@@ -93,6 +93,15 @@ jobs:
           git config --global user.email "eval@factory.invalid"
           git config --global init.defaultBranch main
 
+      # One prompt first, so a token that can't reach Copilot fails here in
+      # seconds rather than as every lane timing out.
+      - name: Check Copilot answers
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          timeout 180 copilot --no-auto-update -p "Reply with the single word ready." 2>&1 | tail -n 20
+          exit "${PIPESTATUS[0]}"
+
       - name: Run the eval
         if: steps.gate.outputs.run == 'true'
         env:
