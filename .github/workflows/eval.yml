@@ -15,10 +15,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: eval-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 env:
   # agent-kernel at the commit with skills pin, scorecard and rulings.
   AK_REF: 52175fb752df4d7a27ae970473260adf5e7aece7
@@ -33,6 +29,11 @@ jobs:
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'eval') &&
       (github.event.action != 'labeled' || github.event.label.name == 'eval'))
+    # Job level, so a run whose job is skipped (another label added) never
+    # cancels an eval in progress.
+    concurrency:
+      group: eval-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
