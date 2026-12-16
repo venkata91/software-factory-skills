@@ -18,11 +18,11 @@ import (
 // make worktrees. A local rebase is fine: conflict rounds ask for one.
 const workerPlugin = "factory-worker"
 
-// opts matches a command's global options, like git -C dir or gh --repo o/r,
-// with plain or quoted values.
+// opts matches a command's global options, like git -C dir, gh --repo o/r or
+// gh -Ro/r. A value is any run of plain and quoted segments.
 const (
-	optVal = `(?:"[^"]*"|'[^']*'|\S+)`
-	opts   = `(?:\s+(?:-C|-c|-R|--repo|--git-dir|--work-tree)\s+` + optVal + `|\s+--?[\w-]+(?:=` + optVal + `)?)*`
+	optVal = `(?:"[^"]*"|'[^']*'|[^\s"']+)+`
+	opts   = `(?:\s+(?:-C|-c|-R|--repo|--git-dir|--work-tree)\s+` + optVal + `|\s+-[A-Za-z]` + optVal + `|\s+--?[\w-]+(?:=` + optVal + `)?)*`
 )
 
 var (

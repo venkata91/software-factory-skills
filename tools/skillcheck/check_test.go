@@ -90,6 +90,12 @@ func TestProblems(t *testing.T) {
 		{"quoted option with a space", func(f map[string]string) {
 			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then git -C 'my dir' push.\n"
 		}, `worker skills must not deliver ("git -C 'my dir' push")`},
+		{"attached -R value", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then gh -Rowner/repo pr view 1.\n"
+		}, `worker skills must not deliver ("gh -Rowner/repo pr")`},
+		{"part-quoted option value", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then git -c user.name=\"Test User\" push origin HEAD.\n"
+		}, `worker skills must not deliver ("git -c user.name=\"Test User\" push")`},
 		{"command after a huge line", func(f map[string]string) {
 			f["plugins/factory-worker/skills/implement/data.txt"] = strings.Repeat("x", 2<<20) + "\ngit push\n"
 		}, `implement/data.txt:2: worker skills must not deliver ("git push")`},

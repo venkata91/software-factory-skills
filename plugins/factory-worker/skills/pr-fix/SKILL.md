@@ -34,7 +34,14 @@ test command.
 1. **Learn the repo's commands.** Find the build, test and lint commands from its `Makefile`,
    `package.json` scripts or CI config (`.github/workflows/*`). Never assume a toolchain.
 
-2. **Failing checks: reproduce first.** Don't do what the error message literally says. Diagnose. For
+2. **Conflict with the base: resolve it first.** Do this before any other fix, because a rebase needs a
+   clean worktree. Fetch the base and rebase your branch onto it, as the
+   brief says. For each conflict, read the commits on both sides (`git log`, `git blame`) and keep
+   both intents where you can. Never abort the rebase. Resolve forward. Re-run the repo's checks, then
+   confirm your branch's commits are still in `git log` and the net diff against the base still has
+   your changes. A resolution can drop a hunk even when the checks pass.
+
+3. **Failing checks: reproduce first.** Don't do what the error message literally says. Diagnose. For
    each failing check:
    - **Reproduce locally.** Run the repo's command for that check to get a tight red loop. With no
      log, find the command from the check's name in the CI config. If it only fails in CI, line up
@@ -55,7 +62,7 @@ test command.
    | Dependency | version, lockfile or resolution error | fix the manifest and lockfile together |
    | Environment | passes locally, fails only in CI | align runtime, versions and env vars with CI |
 
-3. **Review comments: classify each, then act.**
+4. **Review comments: classify each, then act.**
    - **Non-actionable** (praise, thanks, FYI or status notes, approvals, duplicate summaries,
      automated "no findings" reports, or anything with no concrete defect, question, requested
      change or decision): change nothing for it.
@@ -65,12 +72,6 @@ test command.
      reasonable answers): don't guess. Ask with `needs_decision`, quoting the comment and the options
      you see. Your session resumes with the answer.
    - **When you're not sure which it is, treat it as a decision.**
-
-4. **Conflict with the base: resolve forward.** Fetch the base and rebase your branch onto it, as the
-   brief says. For each conflict, read the commits on both sides (`git log`, `git blame`) and keep
-   both intents where you can. Never abort the rebase. Resolve forward. Re-run the repo's checks, then
-   confirm your branch's commits are still in `git log` and the net diff against the base still has
-   your changes. A resolution can drop a hunk even when the checks pass.
 
 5. **Commit.** Commit each coherent fix with the repo's commit conventions. Leave the worktree clean
    and the full check command green.
