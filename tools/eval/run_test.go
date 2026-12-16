@@ -273,3 +273,22 @@ func TestRunKeepsOtherHarnessInResult(t *testing.T) {
 		t.Fatalf("want both harnesses kept, got %+v", got.Harness)
 	}
 }
+
+func TestRunNoReviewOverridesTheTasks(t *testing.T) {
+	log := fakePath(t)
+	root := packRepo(t, "quick")
+	cfg := testConfig(root)
+	cfg.NoReview = true
+	res, err := Run(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range calls(t, log) {
+		if strings.HasPrefix(c.args, "submit ") && (!strings.Contains(c.args, " -no-review ") || strings.Contains(c.args, " -review ")) {
+			t.Errorf("submit with -no-review: %s", c.args)
+		}
+	}
+	if s := res.Harness["copilot"]; s == nil || !s.NoReview {
+		t.Fatalf("the score doesn't say review was off: %+v", s)
+	}
+}

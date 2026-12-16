@@ -96,3 +96,19 @@ func TestCompareSkipsAHarnessOnlyOneSideRan(t *testing.T) {
 		t.Fatalf("%v %v\n%s", regs, err, strings.Join(report, "\n"))
 	}
 }
+
+func TestCompareSkipsBlockingWhenOnlyOneSideReviewed(t *testing.T) {
+	b := score()
+	b.Blocking, b.NoReview = 0, true
+	b.Fill()
+	h := score()
+	h.Blocking, h.FirstPasses = 5, 2
+	h.Fill()
+	report, regs, err := Compare(res(map[string]*result.Score{"copilot": b}), res(map[string]*result.Score{"copilot": h}))
+	if err != nil || len(regs) != 1 || !strings.Contains(regs[0], "first_pass") {
+		t.Fatalf("want only the first_pass regression, got %v %v", regs, err)
+	}
+	if !strings.Contains(strings.Join(report, "\n"), "copilot blocking_per_lane: not compared, only one run had review on") {
+		t.Errorf("report:\n%s", strings.Join(report, "\n"))
+	}
+}

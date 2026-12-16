@@ -41,6 +41,16 @@ The numbers come from `ak scorecard -json -failures` in each home: first pass (l
 
 `-keep` keeps each task's home and checkout, to look at with `AK_HOME=<home> ak show`. A kept home has a copy of your Copilot login in `worker-home/copilot/config.json`, so delete it when you're done.
 
+agent-kernel runs every review lane on Claude Code, whatever harness the task ran on. So a Copilot eval with review on needs a working `claude` too. Without one, pass `-no-review`. The result then says `"no_review": true`, and the release gate doesn't compare its blocking findings with a reviewed run's.
+
+### Evals in CI
+
+`.github/workflows/eval.yml` runs the Copilot eval nightly, when you start it by hand, and on a PR with the `eval` label (when the label is added and on each push after). It runs on a GitHub-hosted runner, installs the Copilot CLI version agent-kernel verified, builds `ak` at a pinned agent-kernel commit, and uploads the result as the `eval-result` artifact. There's no Claude login in CI, so it runs with `-no-review`.
+
+It needs a repo secret `COPILOT_GITHUB_TOKEN`, a fine-grained PAT with the Copilot Requests permission. Without it the job prints a notice and skips. PRs from forks never get secrets, so they skip too.
+
+Claude evals run locally only. Run them on your machine and commit the result.
+
 ## Releasing
 
 ```

@@ -50,6 +50,10 @@ func Compare(base, head *result.Result) (report, regressions []string, err error
 			{"rulings", num(b.Rulings), num(h.Rulings), 1, true},
 			{"failed", num(len(b.Failed)), num(len(h.Failed)), 1, false},
 		} {
+			if m.name == "blocking_per_lane" && b.NoReview != h.NoReview {
+				report = append(report, name+" blocking_per_lane: not compared, only one run had review on")
+				continue
+			}
 			line := fmt.Sprintf("%s %s: %s -> %s", name, m.name, ratio(m.b), ratio(m.h))
 			report = append(report, line)
 			if m.b == nil {

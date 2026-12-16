@@ -32,7 +32,8 @@ type Score struct {
 	Blocking    int      `json:"blocking"`     // blocking review findings
 	Questions   int      `json:"questions"`
 	Rulings     int      `json:"rulings"`
-	Failed      []string `json:"failed"` // tasks whose lane didn't finish done
+	Failed      []string `json:"failed"`              // tasks whose lane didn't finish done
+	NoReview    bool     `json:"no_review,omitempty"` // submitted without a review, so blocking is always 0
 
 	FirstPass        *float64 `json:"first_pass"`
 	BlockingPerLane  *float64 `json:"blocking_per_lane"`

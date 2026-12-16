@@ -1,0 +1,106 @@
+name: Eval
+
+# Runs the eval tasks on the Copilot harness and uploads the result. It needs
+# the COPILOT_GITHUB_TOKEN secret, a fine-grained PAT with the Copilot
+# Requests permission. Without it (and on fork PRs, which get no secrets) the
+# job says so and skips. Claude evals run locally only, see the README.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # agent-kernel at the commit with skills pin, scorecard and rulings.
+  AK_REF: 52175fb752df4d7a27ae970473260adf5e7aece7
+  # The Copilot CLI version that agent-kernel verified.
+  COPILOT_VERSION: 1.0.123-2
+
+jobs:
+  eval:
+    # On a PR, only when it carries the eval label, and on a labeled event
+    # only when the label added is eval.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'eval') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'eval'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+    steps:
+      - name: Need the Copilot token
+        id: gate
+        run: |
+          if [ -z "$COPILOT_GITHUB_TOKEN" ]; then
+            echo "::notice title=Eval skipped::No COPILOT_GITHUB_TOKEN secret here (fork PRs never get one), so the eval doesn't run."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The PR's own commit, not the merge, so the result's pack is the PR's.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: venkata91/agent-kernel
+          ref: ${{ env.AK_REF }}
+          path: .ak-src
+          persist-credentials: false
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .ak-src/go.mod
+          cache: false
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install tmux, the Copilot CLI and ak
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q tmux
+          npm install -g "@github/copilot@$COPILOT_VERSION"
+          copilot --version
+          (cd .ak-src && go build -o "$RUNNER_TEMP/ak" ./cmd/ak)
+          mkdir -p ~/.copilot
+          git config --global user.name "factory eval"
+          git config --global user.email "eval@factory.invalid"
+          git config --global init.defaultBranch main
+
+      - name: Run the eval
+        if: steps.gate.outputs.run == 'true'
+        env:
+          # The supervisor wants a claude binary even when every lane is
+          # Copilot, so give it one that does nothing. Review lanes always run
+          # on Claude Code, so the eval runs with -no-review and its result
+          # has no blocking findings to compare.
+          AK_CLAUDE: /usr/bin/true
+        run: |
+          label=$(git rev-parse --short=12 HEAD)
+          mkdir -p "$RUNNER_TEMP/eval-result"
+          go run ./tools/eval -harness copilot -no-review -ak "$RUNNER_TEMP/ak" -parallel 4 \
+            -out "$RUNNER_TEMP/eval-result/$label.json"
+          cat "$RUNNER_TEMP/eval-result/$label.json"
+
+      - if: steps.gate.outputs.run == 'true' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-result
+          path: ${{ runner.temp }}/eval-result/
+          if-no-files-found: warn

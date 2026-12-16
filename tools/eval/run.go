@@ -40,6 +40,7 @@ type Config struct {
 	Poll      time.Duration
 	Minute    time.Duration // how long a task's timeout_min minute is; tests shorten it
 	Keep      bool          // keep each task's kernel home and checkout
+	NoReview  bool          // submit every task without a review, whatever the task says
 	Log       io.Writer
 }
 
@@ -149,6 +150,7 @@ func Run(cfg Config) (*result.Result, error) {
 	wg.Wait()
 	for _, h := range cfg.Harnesses {
 		res.Harness[h] = tally(outcomes[h])
+		res.Harness[h].NoReview = cfg.NoReview
 	}
 	if err := result.Write(cfg.Out, res); err != nil {
 		return nil, err
@@ -356,7 +358,7 @@ func (r *runner) supervise() (func(), error) {
 // returns why the lane failed, or "" when it finished done.
 func (r *runner) lane(t Task) string {
 	args := []string{"submit", "-repo", r.repo, "-base", t.Base, "-deliver", "local", "-harness", harnessArg[r.harness]}
-	if t.Review {
+	if t.Review && !r.cfg.NoReview {
 		args = append(args, "-review")
 	} else {
 		args = append(args, "-no-review")
