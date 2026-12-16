@@ -1,0 +1,13 @@
+{
+  "id": "py-dedupe-space",
+  "lang": "python",
+  "kind": "bug",
+  "fixture": "evals/fixtures/py-notes.bundle",
+  "base": "bug-dedupe",
+  "task": "test_dedupe_ignores_surrounding_space fails: dedupe keeps a ruling twice when only the spacing around its fields differs. Fix dedupe so the test passes, without changing the test.",
+  "checks": [
+    "python3 -m unittest discover -s tests -t ."
+  ],
+  "review": true,
+  "timeout_min": 20
+}

@@ -1,0 +1,14 @@
+{
+  "id": "go-clip-utf8",
+  "lang": "go",
+  "kind": "bug",
+  "fixture": "evals/fixtures/go-kit.bundle",
+  "base": "bug-clip",
+  "task": "TestClipMultibyte fails: Clip cuts titles inside a character and counts bytes instead of characters. Fix Clip so the test passes, without changing the test.",
+  "checks": [
+    "go vet ./...",
+    "go test ./..."
+  ],
+  "review": true,
+  "timeout_min": 20
+}

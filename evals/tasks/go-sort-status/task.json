@@ -1,0 +1,14 @@
+{
+  "id": "go-sort-status",
+  "lang": "go",
+  "kind": "feature",
+  "fixture": "evals/fixtures/go-kit.bundle",
+  "base": "main",
+  "task": "`lanes status` prints lanes in file order. Sort them by state, in the order running, queued, done, then any other state alphabetically, and by ID within a state, with l2 before l10. Don't reorder the loaded data itself. Add a test.",
+  "checks": [
+    "go vet ./...",
+    "go test ./..."
+  ],
+  "review": true,
+  "timeout_min": 20
+}

@@ -1,0 +1,14 @@
+{
+  "id": "go-pass-env",
+  "lang": "go",
+  "kind": "feature",
+  "fixture": "evals/fixtures/go-kit.bundle",
+  "base": "main",
+  "task": "Add PassPatterns(s string) (pats, bad []string) in a new env.go. s is a comma-separated list of variable names, or name prefixes ending in *, like `GH_TOKEN,MAIGENT_*`. Skip blank entries. An entry that isn't a valid variable name (letters, digits and underscores, not starting with a digit), or such a name followed by *, goes in bad. Also add Passes(name string, pats []string) bool, which says whether any pattern matches name. Test both.",
+  "checks": [
+    "go vet ./...",
+    "go test ./..."
+  ],
+  "review": true,
+  "timeout_min": 20
+}

@@ -1,0 +1,14 @@
+{
+  "id": "go-json-flag",
+  "lang": "go",
+  "kind": "feature",
+  "fixture": "evals/fixtures/go-kit.bundle",
+  "base": "main",
+  "task": "Add a -json flag to `lanes status` that prints the lanes as indented JSON (two spaces) instead of the table, with the same field names as the data file. Add a test.",
+  "checks": [
+    "go vet ./...",
+    "go test ./..."
+  ],
+  "review": true,
+  "timeout_min": 20
+}
