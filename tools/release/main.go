@@ -71,15 +71,15 @@ func release(c config) error {
 			return fmt.Errorf("skillcheck: %w", err)
 		}
 	}
-	results, err := result.LoadDir(filepath.Join(c.Dir, c.Results))
-	if err != nil {
-		return err
-	}
 	pack, err := git(c.Dir, "rev-parse", "HEAD:plugins/factory-worker")
 	if err != nil {
 		return err
 	}
 	headTasks, err := taskIDs(c.Dir, "HEAD")
+	if err != nil {
+		return err
+	}
+	results, err := resultsAt(c.Dir, "HEAD", c.Results)
 	if err != nil {
 		return err
 	}
@@ -93,8 +93,15 @@ func release(c config) error {
 	if err != nil {
 		return err
 	}
+	compare := true
 	if prev != "" {
 		basePack, err := git(c.Dir, "rev-parse", prev+":plugins/factory-worker")
+		if err != nil {
+			return err
+		}
+		// The baseline is what the tag shipped with, from its own tree, so a
+		// later commit can't swap it out.
+		tagResults, err := resultsAt(c.Dir, prev, c.Results)
 		if err != nil {
 			return err
 		}
@@ -102,20 +109,28 @@ func release(c config) error {
 		if err != nil {
 			return err
 		}
-		if len(baseTasks) > 0 && !result.SameTasks(baseTasks, headTasks) && !c.NoBaseline {
-			return fmt.Errorf("the eval tasks changed since %s, so its result doesn't compare with HEAD's: pass -no-baseline to tag anyway", prev)
-		}
-		base = result.ForPack(results, basePack, baseTasks)
+		base = result.ForPack(tagResults, basePack, baseTasks)
 		switch {
-		case base == nil && !c.NoBaseline:
-			return fmt.Errorf("%s has no eval result for its pack %s, so there is nothing to compare with: pass -no-baseline to tag anyway", prev, basePack[:12])
+		case c.NoBaseline:
+			fmt.Fprintf(c.Out, "-no-baseline: tagging without comparing with %s\n", prev)
+			base, compare = nil, false
+		case len(tagResults) == 0:
+			return fmt.Errorf("%s predates the evals (no %s in its tree): pass -no-baseline to tag the first release that has them", prev, c.Results)
+		case basePack == pack:
+			fmt.Fprintf(c.Out, "same pack as %s, the worker skills didn't change, so there is nothing to compare\n", prev)
+			base, compare = nil, false
+		case !result.SameTasks(baseTasks, headTasks):
+			return fmt.Errorf("the eval tasks changed since %s, so its result doesn't compare with HEAD's: pass -no-baseline to tag anyway", prev)
 		case base == nil:
-			fmt.Fprintf(c.Out, "%s has no eval result, tagging without a comparison\n", prev)
+			return fmt.Errorf("%s has no complete eval result for its pack %s in its tree, so there is nothing to compare with: pass -no-baseline to tag anyway", prev, basePack[:12])
 		default:
 			fmt.Fprintf(c.Out, "comparing %s (%s) with HEAD (%s)\n", prev, base.Version, head.Version)
 		}
 	}
-	report, regressions, err := Compare(base, head)
+	var report, regressions []string
+	if compare {
+		report, regressions, err = Compare(base, head)
+	}
 	for _, l := range report {
 		fmt.Fprintln(c.Out, " ", l)
 	}
@@ -141,6 +156,30 @@ func release(c config) error {
 		fmt.Fprintln(c.Out, "pushed", c.Tag, "to", c.Remote)
 	}
 	return nil
+}
+
+// resultsAt reads the results committed under dir in ref's tree.
+func resultsAt(repo, ref, dir string) ([]*result.Result, error) {
+	out, err := git(repo, "ls-tree", "--name-only", ref, strings.TrimSuffix(dir, "/")+"/")
+	if err != nil {
+		return nil, err
+	}
+	var rs []*result.Result
+	for _, p := range strings.Fields(out) {
+		if !strings.HasSuffix(p, ".json") {
+			continue
+		}
+		b, err := git(repo, "show", ref+":"+p)
+		if err != nil {
+			return nil, err
+		}
+		r, err := result.Parse(ref+":"+p, []byte(b))
+		if err != nil {
+			return nil, err
+		}
+		rs = append(rs, r)
+	}
+	return rs, nil
 }
 
 // taskIDs lists the eval tasks in ref's tree.

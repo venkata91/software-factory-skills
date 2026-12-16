@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -196,5 +197,73 @@ func TestReleaseWantsTheBaselinesTasks(t *testing.T) {
 	err := release(cfg(dir, "v0.2.0"))
 	if err == nil || !strings.Contains(err.Error(), "tasks changed") || strings.Contains(tags(t, dir), "v0.2.0") {
 		t.Fatalf("got %v, tags %q", err, tags(t, dir))
+	}
+}
+
+func TestReleaseReadsTheBaselineFromTheTag(t *testing.T) {
+	dir := repo(t)
+	addResult(t, dir, "a", score())
+	run(t, dir, "tag", "v0.1.0")
+
+	// A newer result for the tag's pack, committed after the tag, doesn't
+	// replace the baseline the tag shipped with.
+	soft := score()
+	soft.FirstPasses = 0
+	soft.Fill()
+	r := &result.Result{Version: "a", Pack: run(t, dir, "rev-parse", "v0.1.0:plugins/factory-worker"), Date: "2026-06-01T00:00:00Z",
+		Tasks: []string{"t1", "t2"}, Harness: map[string]*result.Score{"copilot": soft}}
+	if err := os.WriteFile(filepath.Join(dir, "evals/results/a.json"), mustJSON(t, r), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, dir, "rerun the old pack")
+
+	write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "two\n")
+	commit(t, dir, "worse skill")
+	bad := score()
+	bad.FirstPasses = 2
+	addResult(t, dir, "b", bad)
+	err := release(cfg(dir, "v0.2.0"))
+	if err == nil || !strings.Contains(err.Error(), "regression") {
+		t.Fatalf("want the tag's own baseline to catch the regression, got %v", err)
+	}
+}
+
+func TestReleaseDoesNotCompareAPackWithItself(t *testing.T) {
+	dir := repo(t)
+	addResult(t, dir, "a", score())
+	run(t, dir, "tag", "v0.1.0")
+	write(t, dir, "README.md", "docs only\n")
+	commit(t, dir, "docs")
+	c := cfg(dir, "v0.1.1")
+	if err := release(c); err != nil {
+		t.Fatal(err)
+	}
+	out := c.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, "same pack as v0.1.0") || strings.Contains(out, "->") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestReleaseBootstrapsATagThatPredatesEvalsOnlyWhenTold(t *testing.T) {
+	dir := repo(t)
+	run(t, dir, "tag", "v0.0.1")
+	addResult(t, dir, "a", score()) // the same pack as v0.0.1
+	err := release(cfg(dir, "v0.1.0"))
+	if err == nil || !strings.Contains(err.Error(), "predates the evals") {
+		t.Fatalf("got %v", err)
+	}
+	c := cfg(dir, "v0.1.0")
+	c.NoBaseline = true
+	if err := release(c); err != nil {
+		t.Fatal(err)
 	}
 }

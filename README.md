@@ -57,9 +57,11 @@ Claude evals run locally only. Run them on your machine and commit the result.
 go run ./tools/release -tag v0.2.0
 ```
 
-A release needs a clean worktree, a new `vX.Y.Z` tag, skillcheck passing, and a committed eval result for the pack at HEAD that ran every task in `evals/tasks`. Results are matched on the git tree of `plugins/factory-worker`, so a result still counts after you commit it, or after a docs-only commit. The gate compares it with the result for the latest `v*` tag's pack, harness by harness, and only for harnesses both ran. The two runs must have the same tasks. When the tasks changed, pass `-no-baseline`. It refuses when any metric got worse by more than one task's worth: one checked lane for first pass, one lane for blocking findings and questions per lane, and one for rulings and failed tasks. Otherwise it tags HEAD with the comparison in the tag message and pushes the tag. `-push=false` tags without pushing.
+A release needs a clean worktree, a new `vX.Y.Z` tag, skillcheck passing, and a committed eval result for the pack at HEAD that ran every task in `evals/tasks`. Results are matched on the git tree of `plugins/factory-worker`, so a result still counts after you commit it, or after a docs-only commit.
 
-When the latest tag's pack has no result to compare with, the gate refuses unless you pass `-no-baseline`. A result counts for every commit with the same pack, so the first baseline also stands for v0.0.1, whose worker skills are the same.
+The baseline is the result committed in the latest `v*` tag's own tree, for that tag's pack. A result committed later can't replace it. The gate compares the two harness by harness, and only for harnesses both ran. The two runs must have the same tasks. It refuses when any metric got worse by more than one task's worth: one checked lane for first pass, one lane for blocking findings and questions per lane, and one for rulings and failed tasks. Otherwise it tags HEAD with the comparison in the tag message and pushes the tag. `-push=false` tags without pushing.
+
+When HEAD's pack is the tag's pack, the worker skills didn't change and there's nothing to compare. When the tag predates the evals (v0.0.1 does), when its tree has no complete result, or when the tasks changed since it, the gate refuses unless you pass `-no-baseline`, which skips the comparison.
 
 The result can come from a local run or from the eval workflow. To use the workflow's, download its artifact into `evals/results/` and commit it:
 
