@@ -58,13 +58,15 @@ func main() {
 	}
 	res, err := Run(Config{Pack: *pack, Harnesses: hs, Only: ids, AK: *ak, Work: *work, Out: *out, Label: *label,
 		Parallel: *parallel, Poll: *poll, Minute: time.Minute, Keep: *keep, NoReview: *noReview, Log: os.Stderr})
+	if res != nil {
+		for _, h := range hs {
+			s := res.Harness[h]
+			fmt.Printf("%s: %d tasks, %d lanes, first pass %s, blocking/lane %s, questions/lane %s, %d rulings, failed %v, infrastructure %v\n",
+				h, s.Tasks, s.Lanes, ratio(s.FirstPass), ratio(s.BlockingPerLane), ratio(s.QuestionsPerLane), s.Rulings, s.Failed, s.Infra)
+		}
+	}
 	if err != nil {
 		fail(err)
-	}
-	for _, h := range hs {
-		s := res.Harness[h]
-		fmt.Printf("%s: %d tasks, %d lanes, first pass %s, blocking/lane %s, questions/lane %s, %d rulings, failed %v\n",
-			h, s.Tasks, s.Lanes, ratio(s.FirstPass), ratio(s.BlockingPerLane), ratio(s.QuestionsPerLane), s.Rulings, s.Failed)
 	}
 }
 

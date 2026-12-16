@@ -87,12 +87,13 @@ func Run(cfg Config) (*result.Result, error) {
 		return nil, err
 	}
 	partial := len(tasks) < len(all)
-	if cfg.Out == "" {
+	out := cfg.Out
+	if out == "" {
 		// A partial run stays out of evals/results, so it can't be
 		// committed as the result a release reads.
-		cfg.Out = filepath.Join(root, "evals", "results", cfg.Label+".json")
+		out = filepath.Join(root, "evals", "results", cfg.Label+".json")
 		if partial {
-			cfg.Out = filepath.Join(cfg.Work, cfg.Label+"-partial.json")
+			out = filepath.Join(cfg.Work, cfg.Label+"-partial.json")
 		}
 	}
 	if cfg.Parallel < 1 {
@@ -129,7 +130,7 @@ func Run(cfg Config) (*result.Result, error) {
 	for _, t := range tasks {
 		res.Tasks = append(res.Tasks, t.ID)
 	}
-	if err := result.CheckWrite(cfg.Out, res); err != nil {
+	if err := result.CheckWrite(out, res); err != nil {
 		return nil, err
 	}
 	type job struct {
@@ -165,8 +166,16 @@ func Run(cfg Config) (*result.Result, error) {
 		res.Harness[h] = tally(outcomes[h])
 		res.Harness[h].NoReview = cfg.NoReview
 	}
-	if err := result.Write(cfg.Out, res); err != nil {
+	broken := res.Eligible() != nil && !partial
+	if broken && cfg.Out == "" {
+		// Like a partial run, a broken one stays out of evals/results.
+		out = filepath.Join(cfg.Work, cfg.Label+"-infra.json")
+	}
+	if err := result.Write(out, res); err != nil {
 		return nil, err
+	}
+	if broken {
+		return res, fmt.Errorf("%v: wrote %s, which no release will count", res.Eligible(), out)
 	}
 	return res, nil
 }
@@ -200,6 +209,7 @@ type outcome struct {
 	task   string
 	score  akScore
 	failed string
+	infra  bool // failed before the worker got a fair go: setup, the supervisor or ak broke
 }
 
 // akScore is the part of ak scorecard -json -failures the runner reads.
@@ -245,7 +255,10 @@ func tally(outs []outcome) *result.Score {
 			s.Blocking += len(f.Blocking)
 			s.Questions += len(f.Questions)
 		}
-		if o.failed != "" {
+		switch {
+		case o.infra:
+			s.Infra = append(s.Infra, o.task)
+		case o.failed != "":
 			s.Failed = append(s.Failed, o.task)
 		}
 	}
@@ -273,27 +286,28 @@ func (r *runner) run(t Task) outcome {
 		defer os.RemoveAll(r.dir)
 	}
 	if err := r.setup(t); err != nil {
-		o.failed = "setup: " + err.Error()
+		o.failed, o.infra = "setup: "+err.Error(), true
 		r.say("failed: %s", o.failed)
 		return o
 	}
 	stop, err := r.supervise()
 	if err != nil {
-		o.failed = "supervisor: " + err.Error()
+		o.failed, o.infra = "supervisor: "+err.Error(), true
 		r.say("failed: %s", o.failed)
 		return o
 	}
-	o.failed = r.lane(t)
+	o.failed, o.infra = r.lane(t)
+	// Without the scorecard there is nothing to count, whatever the lane did.
 	if out, err := r.ak("scorecard", "-json", "-failures"); err != nil {
-		if o.failed == "" {
-			o.failed = "scorecard: " + err.Error()
-		}
-	} else if err := json.Unmarshal([]byte(out), &o.score); err != nil && o.failed == "" {
-		o.failed = "scorecard: " + err.Error()
+		o.failed, o.infra = "scorecard: "+err.Error(), true
+	} else if err := json.Unmarshal([]byte(out), &o.score); err != nil {
+		o.failed, o.infra = "scorecard: "+err.Error(), true
 	}
 	stop()
 	took := time.Since(start).Round(time.Second)
-	if o.failed != "" {
+	if o.infra {
+		r.say("infrastructure failure after %s: %s", took, o.failed)
+	} else if o.failed != "" {
 		r.say("failed after %s: %s", took, o.failed)
 	} else {
 		r.say("done in %s", took)
@@ -373,8 +387,9 @@ func (r *runner) supervise() (func(), error) {
 }
 
 // lane submits the task and waits for its lane, answering its questions. It
-// returns why the lane failed, or "" when it finished done.
-func (r *runner) lane(t Task) string {
+// returns why the lane failed, or "" when it finished done, and whether ak
+// broke rather than the worker.
+func (r *runner) lane(t Task) (string, bool) {
 	args := []string{"submit", "-repo", r.repo, "-base", t.Base, "-deliver", "local", "-harness", harnessArg[r.harness]}
 	if t.Review && !r.cfg.NoReview {
 		args = append(args, "-review")
@@ -387,19 +402,23 @@ func (r *runner) lane(t Task) string {
 	args = append(args, "-title", t.ID, t.Task)
 	out, err := r.ak(args...)
 	if err != nil {
-		return "submit: " + err.Error()
+		return "submit: " + err.Error(), true
 	}
 	f := strings.Fields(out)
 	if len(f) == 0 {
-		return "submit printed no lane"
+		return "submit printed no lane", true
 	}
 	id := f[0]
 	answered := map[int64]bool{}
+	seen := false // whether ak status ever showed the lane
 	deadline := time.Now().Add(time.Duration(t.TimeoutMin) * r.cfg.Minute)
 	for ; ; time.Sleep(r.cfg.Poll) {
 		if time.Now().After(deadline) {
 			r.ak("cancel", id)
-			return fmt.Sprintf("timed out after %d min", t.TimeoutMin)
+			if !seen {
+				return fmt.Sprintf("ak status never showed %s in %d min", id, t.TimeoutMin), true
+			}
+			return fmt.Sprintf("timed out after %d min", t.TimeoutMin), false
 		}
 		out, err := r.ak("status", "-json")
 		if err != nil {
@@ -418,6 +437,7 @@ func (r *runner) lane(t Task) string {
 		if l == nil {
 			continue
 		}
+		seen = true
 		// A question counts as answered once ak answer succeeds. Until then
 		// it's tried again on every poll while the lane still shows it open.
 		for _, q := range l.Questions {
@@ -432,11 +452,11 @@ func (r *runner) lane(t Task) string {
 		}
 		switch {
 		case l.State == "done":
-			return ""
+			return "", false
 		case l.State == "failed" || l.State == "cancelled" || l.State == "closed":
-			return "lane " + l.State
+			return "lane " + l.State, false
 		case l.State == "parked" && l.ParkedReason == "blocked":
-			return "lane parked blocked"
+			return "lane parked blocked", false
 		}
 	}
 }

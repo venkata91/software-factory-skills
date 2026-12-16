@@ -14,16 +14,21 @@ import (
 
 // fakeAK records each call as "AK_HOME<TAB>args" in $FAKE_AK_LOG. The lane
 // it plays is named by submit's -title: "asks" asks a question until it is
-// answered, "flaky" does too but its first answer fails, "slow" never ends, "blocked" parks blocked, and the rest finish.
+// answered, "flaky" does too but its first answer fails, "slow" never ends,
+// "blocked" parks blocked, and the rest finish. FAKE_AK_BROKEN=pin fails
+// skills pin, and FAKE_AK_BROKEN=supervise makes the supervisor exit.
 const fakeAK = `#!/bin/sh
 printf '%s\t%s\n' "$AK_HOME" "$*" >> "$FAKE_AK_LOG"
 title=$(cat "$AK_HOME/title" 2>/dev/null)
 case "$1" in
 supervise)
+	[ "$FAKE_AK_BROKEN" = supervise ] && { echo "ak: database is locked" >&2; exit 1; }
 	echo "ak: supervising $AK_HOME (tmux -L x), up to 2 live lanes" >&2
 	trap 'exit 0' TERM INT
 	while :; do sleep 0.05; done ;;
-skills) echo "skills: pinned $4" ;;
+skills)
+	[ "$FAKE_AK_BROKEN" = pin ] && { echo "ak: no such tag" >&2; exit 1; }
+	echo "skills: pinned $4" ;;
 submit)
 	prev=""
 	for a in "$@"; do [ "$prev" = "-title" ] && title=$a; prev=$a; done
@@ -343,5 +348,32 @@ func TestRunOnlyWritesAPartialResultOutsideResults(t *testing.T) {
 	cfg.Only, cfg.Out = []string{"quick"}, filepath.Join(root, "evals", "results", "test.json")
 	if _, err := Run(cfg); err == nil || !strings.Contains(err.Error(), "partial") {
 		t.Fatalf("partial over complete: %v", err)
+	}
+}
+
+func TestRunFailsOnInfrastructureAndKeepsTheResultOutOfReleases(t *testing.T) {
+	for _, broken := range []string{"pin", "supervise"} {
+		t.Run(broken, func(t *testing.T) {
+			fakePath(t)
+			t.Setenv("FAKE_AK_BROKEN", broken)
+			root := packRepo(t, "quick")
+			cfg := testConfig(root)
+			res, err := Run(cfg)
+			if err == nil || !strings.Contains(err.Error(), "infrastructure") {
+				t.Fatalf("want an infrastructure error, got %v", err)
+			}
+			if res == nil || !reflect.DeepEqual(res.Harness["copilot"].Infra, []string{"quick"}) || len(res.Harness["copilot"].Failed) != 0 {
+				t.Fatalf("result %+v", res)
+			}
+			if res.Eligible() == nil {
+				t.Fatal("a result with an infrastructure failure is eligible for release")
+			}
+			if _, err := os.Stat(filepath.Join(root, "evals", "results", "test.json")); !os.IsNotExist(err) {
+				t.Fatalf("an infrastructure failure wrote to evals/results: %v", err)
+			}
+			if got, err := result.Load(filepath.Join(cfg.Work, "test-infra.json")); err != nil || len(got.Harness["copilot"].Infra) != 1 {
+				t.Fatalf("infra result: %+v %v", got, err)
+			}
+		})
 	}
 }

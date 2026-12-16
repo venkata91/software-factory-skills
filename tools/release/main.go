@@ -86,6 +86,11 @@ func release(c config) error {
 	}
 	head := result.ForPack(results, pack, headTasks)
 	if head == nil {
+		for _, r := range results {
+			if why := r.Eligible(); r.Pack == pack && !r.Partial && why != nil && result.SameTasks(r.Tasks, headTasks) {
+				return fmt.Errorf("no eval result a release can count for HEAD's pack %s: %v. Run the eval again", pack[:12], why)
+			}
+		}
 		return fmt.Errorf("no complete eval result in %s for HEAD's pack %s and its %d tasks: run go run ./tools/eval with no -only, or download the eval workflow's result, and commit it", c.Results, pack[:12], len(headTasks))
 	}
 

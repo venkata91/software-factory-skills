@@ -39,6 +39,8 @@ The pack that runs is the committed HEAD of `-pack`, so commit your skill change
 
 The numbers come from `ak scorecard -json -failures` in each home: first pass (lanes whose checks passed the first time), blocking review findings per lane, questions per lane, rulings, and the tasks that failed. They land in `evals/results/<label>.json`, `<label>` being the commit's first 12 characters unless you give `-label`. A run on the other harness with the same label adds to the file instead of replacing it. `-only` runs some of the tasks. Its result says `"partial": true` and goes to `evals/.work/<label>-partial.json`, never over a complete result, and no release counts it.
 
+A task fails on infrastructure when the eval couldn't give the worker a fair run: the fixture clone or `ak skills pin` failed, the supervisor didn't start, `ak submit` refused, `ak status` never showed the lane, or `ak scorecard` failed. Those tasks are listed under `infra` instead of `failed`. The eval then exits nonzero and writes its result to `evals/.work/<label>-infra.json` (or `-out`), and no release counts it, not even with `-no-baseline`.
+
 `-keep` keeps each task's home and checkout, to look at with `AK_HOME=<home> ak show`. A kept home has a copy of your Copilot login in `worker-home/copilot/config.json`, so delete it when you're done.
 
 agent-kernel runs every review lane on Claude Code, whatever harness the task ran on. So a Copilot eval with review on needs a working `claude` too. Without one, pass `-no-review`. The result then says `"no_review": true`, and the release gate doesn't compare its blocking findings with a reviewed run's.

@@ -56,3 +56,24 @@ func TestForPackTakesOnlyCompleteRunsOfTheTasks(t *testing.T) {
 		t.Fatal("the complete run wasn't found")
 	}
 }
+
+func TestInfraFailuresMakeAResultIneligible(t *testing.T) {
+	clean := &Result{Pack: "p", Tasks: []string{"a"}, Date: "1", Harness: map[string]*Score{"copilot": {Tasks: 1}}}
+	broken := &Result{Pack: "p", Tasks: []string{"a"}, Date: "2", Harness: map[string]*Score{"copilot": {Tasks: 1, Infra: []string{"a"}}}}
+	if clean.Eligible() != nil || broken.Eligible() == nil {
+		t.Fatalf("eligible: clean %v, broken %v", clean.Eligible(), broken.Eligible())
+	}
+	if got := ForPack([]*Result{clean, broken}, "p", []string{"a"}); got == nil || got.Date != "1" {
+		t.Fatalf("ForPack took the broken run: %+v", got)
+	}
+	if got := ForPack([]*Result{broken}, "p", []string{"a"}); got != nil {
+		t.Fatalf("ForPack took a run with an infrastructure failure: %+v", got)
+	}
+	path := filepath.Join(t.TempDir(), "r.json")
+	if err := Write(path, clean); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(path, broken); err == nil {
+		t.Fatal("a run with an infrastructure failure replaced a clean one")
+	}
+}

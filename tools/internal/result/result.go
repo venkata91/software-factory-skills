@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // Result is one eval run, saved as evals/results/<label>.json. Pack is the
@@ -39,6 +40,32 @@ func SameTasks(a, b []string) bool {
 	return true
 }
 
+// Eligible says why no release may count r, or nil when one may.
+func (r *Result) Eligible() error {
+	if r.Partial {
+		return fmt.Errorf("%s is a partial run of only some of the tasks", r.Version)
+	}
+	var broken []string
+	for _, name := range sortedNames(r.Harness) {
+		for _, t := range r.Harness[name].Infra {
+			broken = append(broken, name+" "+t)
+		}
+	}
+	if len(broken) > 0 {
+		return fmt.Errorf("%s had infrastructure failures (%s), so it measured the setup and not the skills", r.Version, strings.Join(broken, ", "))
+	}
+	return nil
+}
+
+func sortedNames(m map[string]*Score) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Score is how one harness did on the tasks. The ratios are nil when there
 // is nothing to divide by.
 type Score struct {
@@ -50,6 +77,7 @@ type Score struct {
 	Questions   int      `json:"questions"`
 	Rulings     int      `json:"rulings"`
 	Failed      []string `json:"failed"`              // tasks whose lane didn't finish done
+	Infra       []string `json:"infra,omitempty"`     // tasks that never got a fair run: setup, the supervisor or ak broke
 	NoReview    bool     `json:"no_review,omitempty"` // submitted without a review, so blocking is always 0
 
 	FirstPass        *float64 `json:"first_pass"`
@@ -67,6 +95,7 @@ func (s *Score) Fill() {
 		s.Failed = []string{}
 	}
 	sort.Strings(s.Failed)
+	sort.Strings(s.Infra)
 }
 
 func per(n, d int) *float64 {
@@ -124,12 +153,12 @@ func LoadDir(dir string) ([]*Result, error) {
 }
 
 // ForPack merges the complete runs of tasks on pack into one, taking the
-// newest run of each harness. Partial runs and runs of other tasks don't
-// count. It returns nil when none fits.
+// newest run of each harness. Runs that aren't Eligible and runs of other
+// tasks don't count. It returns nil when none fits.
 func ForPack(rs []*Result, pack string, tasks []string) *Result {
 	var out *Result
 	for _, r := range rs {
-		if r.Pack != pack || r.Partial || !SameTasks(r.Tasks, tasks) {
+		if r.Pack != pack || r.Eligible() != nil || !SameTasks(r.Tasks, tasks) {
 			continue
 		}
 		if out == nil {
@@ -148,15 +177,15 @@ func ForPack(rs []*Result, pack string, tasks []string) *Result {
 	return out
 }
 
-// CheckWrite says whether Write may save r at path: a partial run never
-// replaces a complete one.
+// CheckWrite says whether Write may save r at path: a run no release may
+// count never replaces one it may.
 func CheckWrite(path string, r *Result) error {
 	old, err := Load(path)
 	if err != nil {
 		return nil
 	}
-	if r.Partial && !old.Partial {
-		return fmt.Errorf("%s holds a complete run, and this one is partial: write it somewhere else", path)
+	if why := r.Eligible(); why != nil && old.Eligible() == nil {
+		return fmt.Errorf("%s holds a run a release can count, and this one can't (%v): write it somewhere else", path, why)
 	}
 	return nil
 }
@@ -169,7 +198,7 @@ func Write(path string, r *Result) error {
 	}
 	if old, err := Load(path); err == nil && old.Pack == r.Pack && old.Partial == r.Partial && SameTasks(old.Tasks, r.Tasks) {
 		for name, s := range old.Harness {
-			if r.Harness[name] == nil {
+			if r.Harness[name] == nil && len(s.Infra) == 0 {
 				r.Harness[name] = s
 			}
 		}

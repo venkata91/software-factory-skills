@@ -324,3 +324,16 @@ func TestReleaseChecksTagsAgainstOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseRefusesAnInfrastructureFailureEvenWithNoBaseline(t *testing.T) {
+	dir := repo(t)
+	s := score()
+	s.Infra = []string{"t1"}
+	addResult(t, dir, "a", s)
+	c := cfg(dir, "v0.1.0")
+	c.NoBaseline = true
+	err := release(c)
+	if err == nil || !strings.Contains(err.Error(), "infrastructure") || tags(t, dir) != "" {
+		t.Fatalf("got %v, tags %q", err, tags(t, dir))
+	}
+}
