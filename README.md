@@ -59,6 +59,22 @@ gh run download <run-id> -R venkata91/software-factory-skills -n eval-result -D 
 
 `gh run list -R venkata91/software-factory-skills -w eval.yml` finds the run. Check its `pack` matches `git rev-parse HEAD:plugins/factory-worker` before you commit it.
 
+## Mining failures
+
+```
+go run ./tools/mine [-since 7d] [-n]
+```
+
+This one runs against your real kernel. It reads `ak scorecard -json -failures`, which lists the lanes whose first check failed, that got blocking review findings, that asked questions, or whose rulings you undid. It groups them by the worker skill the evidence names (`factory-worker:pr-fix`, "the implement skill", `` `validate` ``), with the rest under `unattributed`. Then it submits one dev lane per group on this repo, delivered as a PR, asking for the smallest skill change that would have stopped it and an eval task that reproduces it. It never merges. You review those PRs like any other, and the release gate decides whether the change ships.
+
+It keeps the time of its last run in `.mine-mark` (gitignored) and starts from there next time. `-since` overrides the mark. A failed submit leaves the mark where it was, so the next run tries again. `-n` prints the briefs without submitting. Lanes it submitted itself (titled `mine: ...`) aren't mined again.
+
+To run it every morning, add a crontab line like this one:
+
+```
+0 7 * * * cd ~/git/software-factory-skills && PATH=$HOME/.agent-kernel/bin:$PATH go run ./tools/mine >> ~/.mine.log 2>&1
+```
+
 ## License
 
 MIT. The copied skills keep their authors' notices in `NOTICE`.
