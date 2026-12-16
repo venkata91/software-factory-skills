@@ -1,0 +1,168 @@
+{
+  "skills": [
+    {
+      "name": "implement",
+      "plugin": "factory-worker",
+      "job": "write the code and tests for a plan, one green slice at a time",
+      "load": "auto",
+      "source": {
+        "repo": "ronaknnathani/relay",
+        "path": "skills/implement",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
+        "license": "MIT"
+      },
+      "modified": true
+    },
+    {
+      "name": "simplify",
+      "plugin": "factory-worker",
+      "job": "cut complexity from changed code without changing behavior",
+      "load": "auto",
+      "source": {
+        "repo": "ronaknnathani/relay",
+        "path": "skills/simplify",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
+        "license": "MIT"
+      },
+      "modified": false
+    },
+    {
+      "name": "validate",
+      "plugin": "factory-worker",
+      "job": "check a change against its acceptance criteria and the repo's gates",
+      "load": "auto",
+      "source": {
+        "repo": "ronaknnathani/relay",
+        "path": "skills/validate",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
+        "license": "MIT"
+      },
+      "modified": false
+    },
+    {
+      "name": "pr-fix",
+      "plugin": "factory-worker",
+      "job": "fix the CI failures and review comments the kernel hands back for an open PR",
+      "load": "auto",
+      "source": {
+        "repo": "ronaknnathani/relay",
+        "path": "skills/pr-fix",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
+        "license": "MIT"
+      },
+      "modified": true
+    },
+    {
+      "name": "diagnosing-bugs",
+      "plugin": "factory-worker",
+      "job": "find the root cause of a hard bug or performance regression",
+      "load": "auto",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/diagnosing-bugs",
+        "commit": "4cf254eb8ad1036500595515332f8b3030c25cce",
+        "license": "MIT"
+      },
+      "modified": true
+    },
+    {
+      "name": "clarify",
+      "plugin": "factory-captain",
+      "job": "turn a vague task into requirements and acceptance criteria",
+      "load": "auto",
+      "source": {
+        "repo": "ronaknnathani/relay",
+        "path": "skills/clarify",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
+        "license": "MIT"
+      },
+      "modified": false
+    },
+    {
+      "name": "plan",
+      "plugin": "factory-captain",
+      "job": "turn clarified requirements into an implementation plan",
+      "load": "auto",
+      "source": {
+        "repo": "ronaknnathani/relay",
+        "path": "skills/plan",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
+        "license": "MIT"
+      },
+      "modified": false
+    },
+    {
+      "name": "oss-pr-review",
+      "plugin": "factory-captain",
+      "job": "review someone else's open source PR as drafts for the user to post",
+      "load": "auto",
+      "source": null,
+      "modified": false
+    },
+    {
+      "name": "grill-me",
+      "plugin": "factory-captain",
+      "job": "stress-test the user's plan or idea by interview",
+      "load": "typed",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/productivity/grilling",
+        "commit": "4cf254eb8ad1036500595515332f8b3030c25cce",
+        "license": "MIT"
+      },
+      "modified": true
+    },
+    {
+      "name": "to-tickets",
+      "plugin": "factory-captain",
+      "job": "split a plan into local tickets with blocking edges",
+      "load": "typed",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/to-tickets",
+        "commit": "4cf254eb8ad1036500595515332f8b3030c25cce",
+        "license": "MIT"
+      },
+      "modified": true
+    },
+    {
+      "name": "stow",
+      "plugin": "factory-captain",
+      "job": "save what a session learned to durable notes",
+      "load": "auto",
+      "source": {
+        "repo": "kunchenguid/firstmate",
+        "path": "skills/stow",
+        "commit": "8bfcc8832d002f6d864d0ecd1454b2ee41f96808",
+        "license": "MIT"
+      },
+      "modified": false
+    },
+    {
+      "name": "diagnostic-reasoning",
+      "plugin": "factory-captain",
+      "job": "brief a bug investigation and judge its diagnostic report",
+      "load": "auto",
+      "source": {
+        "repo": "kunchenguid/firstmate",
+        "path": ".agents/skills/diagnostic-reasoning",
+        "commit": "8bfcc8832d002f6d864d0ecd1454b2ee41f96808",
+        "license": "MIT"
+      },
+      "modified": true
+    },
+    {
+      "name": "validation-supervision",
+      "plugin": "factory-captain",
+      "job": "answer no-mistakes gate questions during an active validation run",
+      "load": "auto",
+      "source": {
+        "repo": "kunchenguid/firstmate",
+        "path": ".agents/skills/validation-supervision",
+        "commit": "8bfcc8832d002f6d864d0ecd1454b2ee41f96808",
+        "license": "MIT"
+      },
+      "modified": true
+    }
+  ]
+}

@@ -2,7 +2,7 @@ This repository contains modified copies of skills from these projects. Each
 is under the MIT License. registry.json records the upstream path and commit
 for every copied skill.
 
-relay
+relay (https://github.com/ronaknnathani/relay)
   Copyright (c) 2026 Ronak Nathani
   Skills: clarify, plan, implement, simplify, validate, pr-fix
 
