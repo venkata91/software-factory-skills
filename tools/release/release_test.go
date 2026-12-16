@@ -36,8 +36,20 @@ func repo(t *testing.T) string {
 	write(t, dir, "evals/tasks/t1/task.json", "{}\n")
 	write(t, dir, "evals/tasks/t2/task.json", "{}\n")
 	commit(t, dir, "pack")
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	run(t, dir, "init", "-q", "--bare", remote)
+	run(t, dir, "remote", "add", "origin", remote)
 	return dir
 }
+
+// tag tags HEAD and pushes the tag to origin, as a release would.
+func tag(t *testing.T, dir, name string) {
+	t.Helper()
+	run(t, dir, "tag", name)
+	run(t, dir, "push", "-q", "origin", "refs/tags/"+name)
+}
+
+func origin(t *testing.T, dir string) string { return run(t, dir, "remote", "get-url", "origin") }
 
 func write(t *testing.T, dir, path, body string) {
 	t.Helper()
@@ -76,7 +88,7 @@ func addRun(t *testing.T, dir, label string, s *result.Score, partial bool, task
 }
 
 func cfg(dir, tag string) config {
-	return config{Dir: dir, Tag: tag, Results: "evals/results", Out: &bytes.Buffer{}}
+	return config{Dir: dir, Tag: tag, Results: "evals/results", Remote: "origin", Out: &bytes.Buffer{}}
 }
 
 func tags(t *testing.T, dir string) string { return run(t, dir, "tag", "-l") }
@@ -120,7 +132,7 @@ func TestReleaseTagsAFirstReleaseAndMatchesResultsByPack(t *testing.T) {
 func TestReleaseComparesWithTheLastTag(t *testing.T) {
 	dir := repo(t)
 	addResult(t, dir, "a", score())
-	run(t, dir, "tag", "v0.1.0")
+	tag(t, dir, "v0.1.0")
 
 	write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "two\n")
 	commit(t, dir, "worse skill")
@@ -145,7 +157,7 @@ func TestReleaseComparesWithTheLastTag(t *testing.T) {
 
 func TestReleaseWantsABaselineUnlessToldNot(t *testing.T) {
 	dir := repo(t)
-	run(t, dir, "tag", "v0.0.1")
+	tag(t, dir, "v0.0.1")
 	write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "two\n")
 	commit(t, dir, "skill")
 	addResult(t, dir, "a", score())
@@ -162,12 +174,10 @@ func TestReleaseWantsABaselineUnlessToldNot(t *testing.T) {
 
 func TestReleasePushesTheTag(t *testing.T) {
 	dir := repo(t)
-	remote := t.TempDir()
-	run(t, remote, "init", "-q", "--bare")
-	run(t, dir, "remote", "add", "origin", remote)
+	remote := origin(t, dir)
 	addResult(t, dir, "a", score())
 	c := cfg(dir, "v0.1.0")
-	c.Push, c.Remote = true, "origin"
+	c.Push = true
 	if err := release(c); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +199,7 @@ func TestReleaseRefusesAPartialOrIncompleteRun(t *testing.T) {
 func TestReleaseWantsTheBaselinesTasks(t *testing.T) {
 	dir := repo(t)
 	addResult(t, dir, "a", score())
-	run(t, dir, "tag", "v0.1.0")
+	tag(t, dir, "v0.1.0")
 	write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "two\n")
 	write(t, dir, "evals/tasks/t3/task.json", "{}\n")
 	commit(t, dir, "skill and a task")
@@ -203,7 +213,7 @@ func TestReleaseWantsTheBaselinesTasks(t *testing.T) {
 func TestReleaseReadsTheBaselineFromTheTag(t *testing.T) {
 	dir := repo(t)
 	addResult(t, dir, "a", score())
-	run(t, dir, "tag", "v0.1.0")
+	tag(t, dir, "v0.1.0")
 
 	// A newer result for the tag's pack, committed after the tag, doesn't
 	// replace the baseline the tag shipped with.
@@ -231,7 +241,7 @@ func TestReleaseReadsTheBaselineFromTheTag(t *testing.T) {
 func TestReleaseDoesNotCompareAPackWithItself(t *testing.T) {
 	dir := repo(t)
 	addResult(t, dir, "a", score())
-	run(t, dir, "tag", "v0.1.0")
+	tag(t, dir, "v0.1.0")
 	write(t, dir, "README.md", "docs only\n")
 	commit(t, dir, "docs")
 	c := cfg(dir, "v0.1.1")
@@ -255,7 +265,7 @@ func mustJSON(t *testing.T, v any) []byte {
 
 func TestReleaseBootstrapsATagThatPredatesEvalsOnlyWhenTold(t *testing.T) {
 	dir := repo(t)
-	run(t, dir, "tag", "v0.0.1")
+	tag(t, dir, "v0.0.1")
 	addResult(t, dir, "a", score()) // the same pack as v0.0.1
 	err := release(cfg(dir, "v0.1.0"))
 	if err == nil || !strings.Contains(err.Error(), "predates the evals") {
@@ -265,5 +275,52 @@ func TestReleaseBootstrapsATagThatPredatesEvalsOnlyWhenTold(t *testing.T) {
 	c.NoBaseline = true
 	if err := release(c); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReleaseChecksTagsAgainstOrigin(t *testing.T) {
+	setup := func(t *testing.T) string {
+		dir := repo(t)
+		addResult(t, dir, "a", score())
+		tag(t, dir, "v0.1.0")
+		write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "two\n")
+		commit(t, dir, "skill")
+		addResult(t, dir, "b", score())
+		return dir
+	}
+	for name, c := range map[string]struct {
+		break_ func(t *testing.T, dir string)
+		tag    string
+		want   string
+	}{
+		"latest tag missing locally": {func(t *testing.T, dir string) {
+			run(t, dir, "push", "-q", "origin", "HEAD:refs/tags/v0.1.5")
+		}, "v0.2.0", "fetch"},
+		"local tag differs from origin's": {func(t *testing.T, dir string) {
+			run(t, dir, "tag", "-f", "v0.1.0")
+		}, "v0.2.0", "differs"},
+		"latest tag is local only": {func(t *testing.T, dir string) {
+			run(t, dir, "tag", "v0.1.5")
+		}, "v0.2.0", "local only"},
+		"origin unreachable": {func(t *testing.T, dir string) {
+			run(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+		}, "v0.2.0", "origin"},
+		"tag on origin already": {func(t *testing.T, dir string) {
+			run(t, dir, "push", "-q", "origin", "HEAD:refs/tags/v0.2.0")
+		}, "v0.2.0", "exists"},
+		"tag not after the latest": {func(t *testing.T, dir string) {}, "v0.0.9", "after"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := setup(t)
+			c.break_(t, dir)
+			for _, noBase := range []bool{false, true} {
+				cf := cfg(dir, c.tag)
+				cf.NoBaseline = noBase
+				err := release(cf)
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("-no-baseline=%v: want an error with %q, got %v", noBase, c.want, err)
+				}
+			}
+		})
 	}
 }

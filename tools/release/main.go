@@ -56,8 +56,9 @@ func release(c config) error {
 	if !tagRe.MatchString(c.Tag) {
 		return fmt.Errorf("-tag %q: want vX.Y.Z", c.Tag)
 	}
-	if _, err := git(c.Dir, "rev-parse", "-q", "--verify", "refs/tags/"+c.Tag); err == nil {
-		return fmt.Errorf("tag %s already exists", c.Tag)
+	prev, err := latestTag(c.Dir, c.Remote, c.Tag)
+	if err != nil {
+		return err
 	}
 	if st, err := git(c.Dir, "status", "--porcelain"); err != nil {
 		return err
@@ -89,10 +90,6 @@ func release(c config) error {
 	}
 
 	var base *result.Result
-	prev, err := latestTag(c.Dir)
-	if err != nil {
-		return err
-	}
 	compare := true
 	if prev != "" {
 		basePack, err := git(c.Dir, "rev-parse", prev+":plugins/factory-worker")
@@ -197,18 +194,76 @@ func taskIDs(dir, ref string) ([]string, error) {
 	return ids, nil
 }
 
-// latestTag is the highest vX.Y.Z tag, or "" when there is none.
-func latestTag(dir string) (string, error) {
-	out, err := git(dir, "tag", "-l", "v*", "--sort=-v:refname")
+// latestTag is the highest vX.Y.Z tag, or "" when there is none. It goes
+// by the remote's tags and fails closed: when the remote can't be listed,
+// when its latest tag is missing here or points elsewhere, or when a higher
+// tag exists only here. It also checks that tag is new and comes after it.
+func latestTag(dir, remote, tag string) (string, error) {
+	out, err := git(dir, "ls-remote", "--tags", remote)
+	if err != nil {
+		return "", fmt.Errorf("can't list the tags on %s, so the last release is unknown: %w", remote, err)
+	}
+	remoteTags := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) == 2 && strings.HasPrefix(f[1], "refs/tags/") && !strings.HasSuffix(f[1], "^{}") {
+			remoteTags[strings.TrimPrefix(f[1], "refs/tags/")] = f[0]
+		}
+	}
+	out, err = git(dir, "tag", "-l", "v*")
 	if err != nil {
 		return "", err
 	}
+	localTags := map[string]bool{}
 	for _, t := range strings.Fields(out) {
-		if tagRe.MatchString(t) {
-			return t, nil
+		localTags[t] = true
+	}
+	if remoteTags[tag] != "" || localTags[tag] {
+		return "", fmt.Errorf("tag %s already exists", tag)
+	}
+	latest := ""
+	for t := range remoteTags {
+		if tagRe.MatchString(t) && (latest == "" || newer(t, latest)) {
+			latest = t
 		}
 	}
-	return "", nil
+	for t := range localTags {
+		if tagRe.MatchString(t) && remoteTags[t] == "" && (latest == "" || newer(t, latest)) {
+			return "", fmt.Errorf("tag %s is local only and newer than %s's latest: push it or delete it first", t, remote)
+		}
+	}
+	if latest == "" {
+		return "", nil
+	}
+	if !localTags[latest] {
+		return "", fmt.Errorf("%s's latest tag %s isn't here: fetch tags (git fetch --tags %s) first", remote, latest, remote)
+	}
+	if here, err := git(dir, "rev-parse", "refs/tags/"+latest); err != nil {
+		return "", err
+	} else if here != remoteTags[latest] {
+		return "", fmt.Errorf("tag %s here differs from %s's: fetch it (git fetch --tags --force %s) first", latest, remote, remote)
+	}
+	if !newer(tag, latest) {
+		return "", fmt.Errorf("-tag %s must come after the latest tag %s", tag, latest)
+	}
+	return latest, nil
+}
+
+// newer says whether vX.Y.Z tag a comes after b.
+func newer(a, b string) bool {
+	pa, pb := version(a), version(b)
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
+		}
+	}
+	return false
+}
+
+func version(t string) [3]int {
+	var v [3]int
+	fmt.Sscanf(t, "v%d.%d.%d", &v[0], &v[1], &v[2])
+	return v
 }
 
 func git(dir string, args ...string) (string, error) {
