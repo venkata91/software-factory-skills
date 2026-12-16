@@ -47,9 +47,11 @@ agent-kernel runs every review lane on Claude Code, whatever harness the task ra
 
 ### Evals in CI
 
-`.github/workflows/eval.yml` runs the Copilot eval nightly, when you start it by hand, and on a PR with the `eval` label (when the label is added and on each push after). It runs on a GitHub-hosted runner, installs the Copilot CLI version agent-kernel verified, builds `ak` at a pinned agent-kernel commit, and uploads the result as the `eval-result` artifact. There's no Claude login in CI, so it runs with `-no-review`.
+`.github/workflows/eval.yml` runs the Copilot eval when you start it by hand and on a PR with the `eval` label (when the label is added and on each push after). It runs on a GitHub-hosted runner, installs the Copilot CLI version agent-kernel verified, builds `ak` at a pinned agent-kernel commit, and uploads the result as the `eval-result` artifact. There's no Claude login in CI, so it runs with `-no-review`.
 
-It needs a repo secret `COPILOT_GITHUB_TOKEN`, a fine-grained PAT with the Copilot Requests permission. Without it the job prints a notice and skips. PRs from forks never get secrets, so they skip too.
+It needs a repo secret `COPILOT_GITHUB_TOKEN`, a fine-grained PAT with the Copilot Requests permission, owned by an account with a paid Copilot plan. Copilot rejects a PAT from a Copilot Free account, and Free's monthly quota wouldn't cover a full run anyway. Without the secret the job prints a notice and skips. PRs from forks never get secrets, so they skip too. Until there's a paid token, run the Copilot eval locally and commit the result.
+
+Before the eval, the job sends Copilot one prompt, so a token it rejects fails in seconds. After the eval it prints each task's kernel logs. A hand-started run takes `only` (task ids to run) and `peek` (print the worker screens as it goes).
 
 Claude evals run locally only. Run them on your machine and commit the result.
 

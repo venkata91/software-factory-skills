@@ -2,13 +2,22 @@ name: Eval
 
 # Runs the eval tasks on the Copilot harness and uploads the result. It needs
 # the COPILOT_GITHUB_TOKEN secret, a fine-grained PAT with the Copilot
-# Requests permission. Without it (and on fork PRs, which get no secrets) the
-# job says so and skips. Claude evals run locally only, see the README.
+# Requests permission, from an account with a paid Copilot plan. Without it
+# (and on fork PRs, which get no secrets) the job says so and skips. There's no
+# nightly run until such a token exists. Claude evals run locally only, see the
+# README.
 
 on:
-  schedule:
-    - cron: "17 4 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: comma-separated task ids to run (default all)
+        required: false
+        default: ""
+      peek:
+        description: print the worker screens while the eval runs
+        type: boolean
+        default: false
   pull_request:
     types: [labeled, synchronize]
 
@@ -84,6 +93,15 @@ jobs:
           git config --global user.email "eval@factory.invalid"
           git config --global init.defaultBranch main
 
+      # One prompt first, so a token that can't reach Copilot fails here in
+      # seconds rather than as every lane timing out.
+      - name: Check Copilot answers
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          timeout 180 copilot --no-auto-update -p "Reply with the single word ready." 2>&1 | tail -n 20
+          exit "${PIPESTATUS[0]}"
+
       - name: Run the eval
         if: steps.gate.outputs.run == 'true'
         env:
@@ -92,12 +110,41 @@ jobs:
           # on Claude Code, so the eval runs with -no-review and its result
           # has no blocking findings to compare.
           AK_CLAUDE: /usr/bin/true
+          ONLY: ${{ inputs.only }}
+          PEEK: ${{ inputs.peek && '1' || '' }}
         run: |
           label=$(git rev-parse --short=12 HEAD)
           mkdir -p "$RUNNER_TEMP/eval-result"
+          if [ -n "$PEEK" ]; then
+            # Print each worker's screen now and then, to see where it waits.
+            ( while sleep 45; do
+                for sock in /tmp/tmux-"$(id -u)"/ak-*; do
+                  [ -S "$sock" ] || continue
+                  for t in $(tmux -S "$sock" ls -F '#S' 2>/dev/null); do
+                    echo "::group::screen $t"
+                    tmux -S "$sock" capture-pane -p -t "$t" | tail -n 30
+                    echo "::endgroup::"
+                  done
+                done
+              done ) &
+          fi
           go run ./tools/eval -harness copilot -no-review -ak "$RUNNER_TEMP/ak" -parallel 4 \
+            ${ONLY:+-only "$ONLY"} -keep -work "$RUNNER_TEMP/eval-work" \
             -out "$RUNNER_TEMP/eval-result/$label.json"
           cat "$RUNNER_TEMP/eval-result/$label.json"
+
+      # Each task's supervisor log and lane logs, so a failed lane says why.
+      # Secrets in them are masked like the rest of the job log.
+      - name: Show the kernel logs
+        if: steps.gate.outputs.run == 'true' && always()
+        run: |
+          for d in "$RUNNER_TEMP"/eval-work/run-*/*/; do
+            [ -f "$d/supervise.log" ] || continue
+            echo "::group::$(basename "$d")"
+            cat "$d/supervise.log"
+            find "$d/home/runs" -name '*.log' -print -exec tail -n 40 {} \; 2>/dev/null || true
+            echo "::endgroup::"
+          done
 
       - if: steps.gate.outputs.run == 'true' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
