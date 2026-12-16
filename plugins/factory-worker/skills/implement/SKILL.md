@@ -8,18 +8,21 @@ description: Execute an implementation plan (from `plan`) task by task, writing 
 Turn an implementation plan into working, tested code, one thin slice at a time, keeping the build and
 existing tests green at every step. The bar: at any moment you could stop and the system is committable
 — nothing half-built, nothing red. This phase consumes the artifact from `plan`; it does **not** design
-the approach and does **not** open a PR. Decisions in the plan are settled — follow them; if one is
-wrong or missing, stop and surface it rather than quietly inventing a different design.
+the approach and does **not** open a PR. Decisions in the plan are settled — follow them. If one is
+wrong or missing, settle the smallest fix that keeps the plan's intent as a ruling (see "Rulings, not
+stalls") rather than inventing a different design.
 
 ## Process
 
 1. **Load the plan and review it critically.** Read it end to end before touching code. If a task is
    ambiguous, a step is missing, or the approach looks wrong, settle it now as a ruling
-   (see "Rulings, not stalls") rather than papering over it mid-implementation. Turn the plan's tasks into an ordered checklist of slices.
+   (see "Rulings, not stalls") rather than papering over it mid-implementation. Turn the plan's tasks
+   into an ordered checklist of slices.
 2. **Load coding guidance.** Read the repo's `AGENTS.md` when present, then read global guidance from
    `~/AGENTS.md` or `~/.config/agents/AGENTS.md` when present. Repo guidance takes precedence over
    global guidance. Treat these files as implementation constraints for scope, style, tests, errors,
-   comments, and workflow; if a plan conflicts with them, stop and surface the conflict before coding.
+   comments, and workflow; if a plan conflicts with them, follow the guidance and record a ruling, or ask when the
+   conflict is one of the stop cases under "Rulings, not stalls".
 3. **Learn the repo's own commands.** Read the Makefile, `package.json` scripts, or CI config to find
    the real build, typecheck, and test commands. Use those exact commands — never assume a toolchain
    the repo doesn't use.

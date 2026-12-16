@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -10,14 +9,20 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // workerPlugin is the plugin agent-kernel loads into workers. The kernel
-// delivers, so nothing in it may push, open PRs, rebase, merge or make worktrees.
+// delivers, so nothing in it may push, call gh's PR, API or repo commands, or
+// make worktrees. A local rebase is fine: conflict rounds ask for one.
 const workerPlugin = "factory-worker"
 
+// opts matches a command's global options, like git -C dir or gh --repo o/r.
+const opts = `(?:\s+(?:-C|-c|-R|--repo|--git-dir|--work-tree)\s+\S+|\s+--?[\w-]+(?:=\S+)?)*`
+
 var (
-	deliveryRe = regexp.MustCompile(`git push|gh pr\b|gh api|gh repo|git worktree|git rebase|git merge\b`)
+	deliveryRe = regexp.MustCompile(`\bgit` + opts + `\s+(?:push|worktree)\b|\bgh` + opts + `\s+(?:pr|api|repo)\b`)
 	shaRe      = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
@@ -43,8 +48,15 @@ type source struct {
 
 type marketplace struct {
 	Plugins []struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		Source string `json:"source"`
 	} `json:"plugins"`
+}
+
+type skillMeta struct {
+	Name                   string `yaml:"name"`
+	Description            string `yaml:"description"`
+	DisableModelInvocation bool   `yaml:"disable-model-invocation"`
 }
 
 // Check returns every rule the repo at root breaks.
@@ -63,6 +75,18 @@ func Check(root string) []error {
 	plugins := map[string]bool{}
 	for _, p := range mkt.Plugins {
 		plugins[p.Name] = true
+		if want := "./plugins/" + p.Name; p.Source != want {
+			bad("marketplace plugin %s: source is %q, want %q", p.Name, p.Source, want)
+		}
+		manifest := filepath.ToSlash(filepath.Join("plugins", p.Name, ".claude-plugin", "plugin.json"))
+		var pj struct {
+			Name string `json:"name"`
+		}
+		if err := readJSON(filepath.Join(root, manifest), &pj); err != nil {
+			bad("%v", err)
+		} else if pj.Name != p.Name {
+			bad("%s: name is %q, want %q", manifest, pj.Name, p.Name)
+		}
 	}
 
 	jobs := map[string]string{}
@@ -120,66 +144,70 @@ func checkSkillFile(root, dir string, e entry, bad func(string, ...any)) {
 		bad("%s: %s is missing", e.Name, path)
 		return
 	}
-	fm := frontmatter(string(body))
-	if fm["name"] != e.Name {
-		bad("%s: SKILL.md name is %q", e.Name, fm["name"])
+	fm, err := frontmatter(string(body))
+	if err != nil {
+		bad("%s: SKILL.md %v", e.Name, err)
+		return
 	}
-	if fm["description"] == "" {
+	if fm.Name != e.Name {
+		bad("%s: SKILL.md name is %q", e.Name, fm.Name)
+	}
+	if strings.TrimSpace(fm.Description) == "" {
 		bad("%s: SKILL.md has no description", e.Name)
 	}
-	typedFlag := fm["disable-model-invocation"] == "true"
 	switch {
-	case e.Load == "typed" && !typedFlag:
+	case e.Load == "typed" && !fm.DisableModelInvocation:
 		bad("%s: load is typed but SKILL.md lacks disable-model-invocation: true", e.Name)
-	case e.Load == "auto" && typedFlag:
+	case e.Load == "auto" && fm.DisableModelInvocation:
 		bad("%s: SKILL.md has disable-model-invocation: true but load is auto", e.Name)
 	}
 }
 
-// frontmatter reads the top-level keys between the opening and closing "---".
-func frontmatter(body string) map[string]string {
-	out := map[string]string{}
+// frontmatter decodes the YAML between the opening and closing "---" lines.
+func frontmatter(body string) (skillMeta, error) {
+	var m skillMeta
 	lines := strings.Split(body, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return out
+	if strings.TrimSpace(lines[0]) != "---" {
+		return m, fmt.Errorf("does not start with ---")
 	}
-	for _, l := range lines[1:] {
-		if strings.TrimSpace(l) == "---" {
-			break
-		}
-		if l == "" || l[0] == ' ' || l[0] == '\t' {
-			continue
-		}
-		if k, v, ok := strings.Cut(l, ":"); ok {
-			out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+	for i, l := range lines[1:] {
+		if strings.TrimRight(l, " \r") == "---" {
+			if err := yaml.Unmarshal([]byte(strings.Join(lines[1:i+1], "\n")), &m); err != nil {
+				return m, fmt.Errorf("frontmatter: %w", err)
+			}
+			return m, nil
 		}
 	}
-	return out
+	return m, fmt.Errorf("frontmatter has no closing ---")
 }
 
 func checkDelivery(root string) []error {
 	var errs []error
 	base := filepath.Join(root, "plugins", workerPlugin)
-	_ = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		f, err := os.Open(p)
+	walkErr := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			errs = append(errs, err)
 			return nil
 		}
-		defer f.Close()
+		if d.IsDir() {
+			return nil
+		}
+		body, err := os.ReadFile(p)
+		if err != nil {
+			errs = append(errs, err)
+			return nil
+		}
 		rel, _ := filepath.Rel(root, p)
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for n := 1; sc.Scan(); n++ {
-			if m := deliveryRe.FindString(sc.Text()); m != "" {
-				errs = append(errs, fmt.Errorf("%s:%d: worker skills must not deliver (%q)", filepath.ToSlash(rel), n, m))
+		for n, line := range strings.Split(string(body), "\n") {
+			if m := deliveryRe.FindString(line); m != "" {
+				errs = append(errs, fmt.Errorf("%s:%d: worker skills must not deliver (%q)", filepath.ToSlash(rel), n+1, m))
 			}
 		}
 		return nil
 	})
+	if walkErr != nil {
+		errs = append(errs, walkErr)
+	}
 	sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
 	return errs
 }

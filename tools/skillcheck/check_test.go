@@ -20,9 +20,12 @@ const marketplaceJSON = `{"name":"m","plugins":[
 
 func goodTree() map[string]string {
 	return map[string]string{
-		"registry.json":                                    goodRegistry,
-		".claude-plugin/marketplace.json":                  marketplaceJSON,
-		"plugins/factory-worker/skills/implement/SKILL.md": "---\nname: implement\ndescription: d\n---\n\nWrite code. Merge unrelated concerns? No.\n",
+		"registry.json":                                      goodRegistry,
+		".claude-plugin/marketplace.json":                    marketplaceJSON,
+		"plugins/factory-worker/.claude-plugin/plugin.json":  `{"name":"factory-worker"}`,
+		"plugins/factory-captain/.claude-plugin/plugin.json": `{"name":"factory-captain"}`,
+		"plugins/factory-worker/skills/implement/SKILL.md": "---\nname: implement\ndescription: d\n---\n\nWrite code. Merge unrelated concerns? No.\n" +
+			"Run `git merge-base HEAD origin/main`, then `git rebase origin/main`. Pushing is the kernel's job.\n",
 		"plugins/factory-captain/skills/grill-me/SKILL.md": "---\nname: grill-me\ndescription: d\ndisable-model-invocation: true\n---\n\nAsk. Then git push is fine here.\n",
 	}
 }
@@ -69,6 +72,31 @@ func TestProblems(t *testing.T) {
 		{"worker gh write", func(f map[string]string) {
 			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Run `gh pr create`.\n"
 		}, `worker skills must not deliver ("gh pr")`},
+		{"git push with global options", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then `git -C . push origin HEAD`.\n"
+		}, `worker skills must not deliver ("git -C . push")`},
+		{"git push with extra spaces", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then git  push.\n"
+		}, `worker skills must not deliver ("git  push")`},
+		{"gh with repo flag", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then gh --repo o/r pr create.\n"
+		}, `worker skills must not deliver ("gh --repo o/r pr")`},
+		{"command after a huge line", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/data.txt"] = strings.Repeat("x", 2<<20) + "\ngit push\n"
+		}, `implement/data.txt:2: worker skills must not deliver ("git push")`},
+		{"unclosed frontmatter", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/SKILL.md"] = "---\nname: implement\ndescription: d\n"
+		}, "implement: SKILL.md frontmatter has no closing ---"},
+		{"empty block description", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/SKILL.md"] = "---\nname: implement\ndescription: >-\n---\n"
+		}, "implement: SKILL.md has no description"},
+		{"swapped marketplace source", func(f map[string]string) {
+			f[".claude-plugin/marketplace.json"] = strings.NewReplacer("./plugins/factory-worker", "./plugins/factory-captain",
+				"./plugins/factory-captain", "./plugins/factory-worker").Replace(marketplaceJSON)
+		}, `marketplace plugin factory-worker: source is "./plugins/factory-captain", want "./plugins/factory-worker"`},
+		{"plugin manifest name", func(f map[string]string) {
+			f["plugins/factory-worker/.claude-plugin/plugin.json"] = `{"name":"worker"}`
+		}, `plugins/factory-worker/.claude-plugin/plugin.json: name is "worker"`},
 		{"typed without disable flag", func(f map[string]string) {
 			f["plugins/factory-captain/skills/grill-me/SKILL.md"] = "---\nname: grill-me\ndescription: d\n---\n"
 		}, "grill-me: load is typed but SKILL.md lacks disable-model-invocation: true"},
@@ -97,6 +125,14 @@ func TestProblems(t *testing.T) {
 			}
 			t.Fatalf("want a problem containing %q, got %v", c.want, errs)
 		})
+	}
+}
+
+func TestTypedFlagWithComment(t *testing.T) {
+	files := goodTree()
+	files["plugins/factory-captain/skills/grill-me/SKILL.md"] = "---\nname: grill-me\ndescription: |\n  multi\n  line\ndisable-model-invocation: true # typed only\n---\n"
+	if errs := Check(writeTree(t, files)); len(errs) != 0 {
+		t.Fatalf("want no problems, got %v", errs)
 	}
 }
 

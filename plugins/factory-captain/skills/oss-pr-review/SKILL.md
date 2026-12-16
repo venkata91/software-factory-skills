@@ -18,10 +18,12 @@ review:
 
 ## Inputs and state
 
-Bind `$PR` (URL or `<owner>/<repo>#<n>`) and `$OUT` (the directory your instructions name for
-`report.md` and `drafts.md`). Work in the disposable worktree you were given. Fetch the head with
-`git fetch origin pull/<n>/head` and pin `HEAD_SHA`, `BASE_SHA` (the base branch tip), and
-`MERGE_BASE`. All GitHub calls are read-only.
+Bind `$PR` (URL or `<owner>/<repo>#<n>`) and `$OUT`, the directory for `report.md` and `drafts.md`.
+When your instructions don't name one, use `$REVIEW_DIR/round-<N>/`. Work in the disposable worktree
+you were given. With none, make a scratch clone of the repo under `$TMPDIR` and remove it when you're
+done. Fetch the head with `git fetch origin pull/<n>/head`, pin `HEAD_SHA`, `BASE_SHA` (the base
+branch tip) and `MERGE_BASE`, then `git checkout --detach $HEAD_SHA` and confirm
+`git rev-parse HEAD` prints `HEAD_SHA` before you build or test. All GitHub calls are read-only.
 
 The cross-round ledger lives in `$REVIEW_DIR=~/.relay/reviews/<host>/<owner>/<repo>/<n>/`
 (lowercased). You own these files there. Never edit `review.json` if one exists.
@@ -49,9 +51,9 @@ live head moved past what you fetched, refetch and restart.
 
 ### 2. Load guidance
 
-Global `~/AGENTS.md` or `~/.config/agents/AGENTS.md`, the repo's `AGENTS.md` at `BASE_SHA`, and the
-user's review rules in the firstmate home's `data/captain.md` ("Weekly Celeborn PR reviews"). Repo
-guidance wins over global guidance.
+Global `~/AGENTS.md` or `~/.config/agents/AGENTS.md`, the repo's `AGENTS.md` at `BASE_SHA`, and any
+review rules the user keeps for this repo (for example a "Weekly Celeborn PR reviews" section in their
+captain notes), when they exist. Repo guidance wins over global guidance.
 
 ### 3. Understand the change
 
