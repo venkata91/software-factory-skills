@@ -41,8 +41,9 @@ type config struct {
 	Out      io.Writer
 }
 
-// state is what .mine-mark keeps between runs. Seen holds each failure
-// mined in a finished run, by lane and kind, with when. Submitted holds each
+// state is what .mine-mark keeps between runs. Seen holds each piece of
+// evidence mined in a finished run (see items), with when the scorecard
+// last showed it. Submitted holds each
 // lane submitted since, saved as soon as its submit succeeds, so a run that
 // stops halfway doesn't send the same evidence again.
 type state struct {
@@ -56,10 +57,13 @@ type submission struct {
 	Fingerprint string   `json:"fingerprint"`
 	Lane        string   `json:"lane"`
 	At          string   `json:"at"`
-	Items       []string `json:"items"` // lane:kind
+	Items       []string `json:"items"` // see items
 }
 
-const defaultLookback = 7 * 24 * time.Hour
+const (
+	defaultLookback = 7 * 24 * time.Hour
+	keepFor         = 90 * 24 * time.Hour // how long a mined item is remembered after the scorecard last showed it
+)
 
 // failure is one entry of ak scorecard -json -failures.
 type failure struct {
@@ -69,11 +73,14 @@ type failure struct {
 	FirstCheck string   `json:"first_check"`
 	Blocking   []string `json:"blocking"`
 	Questions  []string `json:"questions"`
-	Undone     []struct {
-		What string `json:"what"`
-		Why  string `json:"why"`
-		Cost string `json:"cost"`
-	} `json:"undone_rulings"`
+	Undone     []ruling `json:"undone_rulings"`
+}
+
+type ruling struct {
+	ID   int64  `json:"id"`
+	What string `json:"what"`
+	Why  string `json:"why"`
+	Cost string `json:"cost"`
 }
 
 const unattributed = "unattributed"
@@ -147,8 +154,14 @@ func mine(c config) error {
 		return err
 	}
 	var fresh []failure
+	var refresh []string // mined before and still in the window
 	for _, f := range sc.Failures {
-		if f = keep(f, func(k string) bool { return st.Seen[f.Lane+":"+k] == "" }); len(items(f)) > 0 {
+		for _, it := range items(f) {
+			if st.Seen[it] != "" {
+				refresh = append(refresh, it)
+			}
+		}
+		if f = keep(f, func(it string) bool { return st.Seen[it] == "" }); len(items(f)) > 0 {
 			fresh = append(fresh, f)
 		}
 	}
@@ -168,7 +181,7 @@ func mine(c config) error {
 		var fs []failure
 		var its []string
 		for _, f := range groups[name] {
-			if f = keep(f, func(k string) bool { return !sent[f.Lane+":"+k] }); len(items(f)) > 0 {
+			if f = keep(f, func(it string) bool { return !sent[it] }); len(items(f)) > 0 {
 				fs = append(fs, f)
 				its = append(its, items(f)...)
 			}
@@ -207,10 +220,15 @@ func mine(c config) error {
 			st.Seen[it] = started
 		}
 	}
+	for _, it := range refresh {
+		st.Seen[it] = started
+	}
 	st.Mark = started
-	// What happened before the window the next run reads can't come back.
+	// Keep a record for as long as a run could read its lane again: what the
+	// scorecard still returns is refreshed above, and the rest is kept for
+	// keepFor, past any usual lookback or -since.
 	if next, err := time.Parse(time.RFC3339, started); err == nil {
-		cut := next.Add(-c.Lookback).UTC().Format(time.RFC3339)
+		cut := next.Add(-max(keepFor, c.Lookback)).UTC().Format(time.RFC3339)
 		for k, at := range st.Seen {
 			if at < cut {
 				delete(st.Seen, k)
@@ -227,47 +245,70 @@ func mine(c config) error {
 	return save(c.Mark, st)
 }
 
-// items names what went wrong on f, as lane:kind.
+// items names each piece of evidence on f the same way every run: the
+// failed first check, each blocking finding and question by a hash of its
+// text (and which repeat of that text it is), and each undone ruling by its
+// id. A later finding on a lane already mined is a new item.
 func items(f failure) []string {
 	var out []string
-	for _, k := range kinds(f) {
-		out = append(out, f.Lane+":"+k)
-	}
-	return out
-}
-
-func kinds(f failure) []string {
-	var out []string
 	if f.FirstCheck == "fail" {
-		out = append(out, "first_check")
+		out = append(out, f.Lane+":first_check")
 	}
-	if len(f.Blocking) > 0 {
-		out = append(out, "blocking")
-	}
-	if len(f.Questions) > 0 {
-		out = append(out, "questions")
-	}
-	if len(f.Undone) > 0 {
-		out = append(out, "undone_rulings")
+	out = append(out, textItems(f.Lane, "blocking", f.Blocking)...)
+	out = append(out, textItems(f.Lane, "question", f.Questions)...)
+	for _, r := range f.Undone {
+		out = append(out, rulingItem(f.Lane, r))
 	}
 	return out
 }
 
-// keep is f with only the kinds of evidence ok says yes to.
-func keep(f failure, ok func(kind string) bool) failure {
-	if !ok("first_check") && f.FirstCheck == "fail" {
+func textItems(lane, kind string, texts []string) []string {
+	seen := map[string]int{}
+	var out []string
+	for _, t := range texts {
+		sum := sha256.Sum256([]byte(t))
+		id := fmt.Sprintf("%s:%s:%s", lane, kind, hex.EncodeToString(sum[:6]))
+		if seen[id]++; seen[id] > 1 {
+			id += fmt.Sprintf("#%d", seen[id])
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+func rulingItem(lane string, r ruling) string {
+	if r.ID != 0 {
+		return fmt.Sprintf("%s:ruling:%d", lane, r.ID)
+	}
+	sum := sha256.Sum256([]byte(r.What + "\n" + r.Why + "\n" + r.Cost))
+	return lane + ":ruling:" + hex.EncodeToString(sum[:6])
+}
+
+// keep is f with only the evidence ok says yes to.
+func keep(f failure, ok func(item string) bool) failure {
+	if f.FirstCheck == "fail" && !ok(f.Lane+":first_check") {
 		f.FirstCheck = ""
 	}
-	if !ok("blocking") {
-		f.Blocking = nil
+	f.Blocking = keepTexts(f.Blocking, textItems(f.Lane, "blocking", f.Blocking), ok)
+	f.Questions = keepTexts(f.Questions, textItems(f.Lane, "question", f.Questions), ok)
+	var rs []ruling
+	for _, r := range f.Undone {
+		if ok(rulingItem(f.Lane, r)) {
+			rs = append(rs, r)
+		}
 	}
-	if !ok("questions") {
-		f.Questions = nil
-	}
-	if !ok("undone_rulings") {
-		f.Undone = nil
-	}
+	f.Undone = rs
 	return f
+}
+
+func keepTexts(texts, ids []string, ok func(string) bool) []string {
+	var out []string
+	for i, t := range texts {
+		if ok(ids[i]) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // load reads the state at path. An old mark file holds just the time.

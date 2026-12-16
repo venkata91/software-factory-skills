@@ -298,3 +298,61 @@ func TestAFailedSubmitKeepsTheMark(t *testing.T) {
 		t.Fatalf("mark written after a failed submit: %s", b)
 	}
 }
+
+func TestNewEvidenceOnAMinedLaneIsMined(t *testing.T) {
+	f := newFake(t, `{"failures":[{"lane":"l1","title":"x","skills":"","first_check":"fail","blocking":["a.go: old finding"],
+		"undone_rulings":[{"id":3,"what":"kept the flag","why":"w","cost":"c"}]}]}`)
+	repo := skillsRepo(t)
+	if err := mine(cfg(f, repo, now)); err != nil {
+		t.Fatal(err)
+	}
+	// A later review of l1 finds something new, and the user undoes a second
+	// ruling. The first check and the old finding were mined already.
+	if err := os.WriteFile(f.scorecard, []byte(`{"failures":[{"lane":"l1","title":"x","skills":"","first_check":"fail",
+		"blocking":["a.go: old finding","b.go: new finding"],
+		"undone_rulings":[{"id":3,"what":"kept the flag","why":"w","cost":"c"},{"id":4,"what":"dropped the test","why":"w","cost":"c"}]}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := mine(cfg(f, repo, now.Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	all := submits(f.calls(t))
+	if len(all) != 2 {
+		t.Fatalf("want the new evidence submitted once more: %q", all)
+	}
+	b := all[1][len(all[1])-1]
+	for _, want := range []string{"b.go: new finding", "dropped the test"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("second brief lacks %q:\n%s", want, b)
+		}
+	}
+	for _, old := range []string{"old finding", "kept the flag", "first check failed"} {
+		if strings.Contains(b, old) {
+			t.Errorf("second brief repeats %q:\n%s", old, b)
+		}
+	}
+	// And nothing new means nothing more.
+	if err := mine(cfg(f, repo, now.Add(2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(submits(f.calls(t))); n != 2 {
+		t.Fatalf("%d submits after a run with nothing new", n)
+	}
+}
+
+func TestAWideSinceDoesNotResubmitWhatWasMinedOutsideTheLookback(t *testing.T) {
+	f := newFake(t, twoGroups)
+	repo := skillsRepo(t)
+	for _, day := range []int{0, 30, 31} {
+		c := cfg(f, repo, now.Add(time.Duration(day)*24*time.Hour))
+		if day > 0 {
+			c.Since = "60d"
+		}
+		if err := mine(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(submits(f.calls(t))); n != 2 {
+		t.Fatalf("%d submits, want the first run's 2 only", n)
+	}
+}
