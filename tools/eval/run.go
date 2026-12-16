@@ -208,6 +208,7 @@ type laneView struct {
 	Questions    []struct {
 		ID       int64
 		Question string
+		Status   string
 	}
 }
 
@@ -400,10 +401,16 @@ func (r *runner) lane(t Task) string {
 		if l == nil {
 			continue
 		}
+		// A question counts as answered once ak answer succeeds. Until then
+		// it's tried again on every poll while the lane still shows it open.
 		for _, q := range l.Questions {
-			if !answered[q.ID] {
+			if answered[q.ID] || (q.Status != "" && q.Status != "open") {
+				continue
+			}
+			if _, err := r.ak("answer", id, answer); err == nil {
 				answered[q.ID] = true
-				r.ak("answer", id, answer)
+			} else {
+				r.say("answering question %d failed, trying again: %v", q.ID, err)
 			}
 		}
 		switch {

@@ -14,7 +14,7 @@ import (
 
 // fakeAK records each call as "AK_HOME<TAB>args" in $FAKE_AK_LOG. The lane
 // it plays is named by submit's -title: "asks" asks a question until it is
-// answered, "slow" never ends, "blocked" parks blocked, and the rest finish.
+// answered, "flaky" does too but its first answer fails, "slow" never ends, "blocked" parks blocked, and the rest finish.
 const fakeAK = `#!/bin/sh
 printf '%s\t%s\n' "$AK_HOME" "$*" >> "$FAKE_AK_LOG"
 title=$(cat "$AK_HOME/title" 2>/dev/null)
@@ -35,10 +35,14 @@ status)
 	case "$title" in
 	slow) state=running ;;
 	blocked) state=parked why=blocked ;;
-	asks) [ -f "$AK_HOME/answered" ] || { state=parked why=decision q='[{"ID":7,"Question":"which one?","Status":"open"}]'; } ;;
+	asks|flaky) [ -f "$AK_HOME/answered" ] || { state=parked why=decision q='[{"ID":7,"Question":"which one?","Status":"open"}]'; } ;;
 	esac
 	printf '[{"ID":"rev-1","Pack":"review","State":"done","Questions":null},{"ID":"lane-%s","Pack":"dev","State":"%s","ParkedReason":"%s","Questions":%s}]\n' "$title" "$state" "$why" "$q" ;;
-answer) touch "$AK_HOME/answered"; echo answered ;;
+answer)
+	if [ "$title" = flaky ] && [ ! -f "$AK_HOME/failed-once" ]; then
+		touch "$AK_HOME/failed-once"; echo "ak: supervisor busy" >&2; exit 1
+	fi
+	touch "$AK_HOME/answered"; echo answered ;;
 cancel) echo cancelled ;;
 scorecard)
 	case "$title" in
@@ -290,5 +294,23 @@ func TestRunNoReviewOverridesTheTasks(t *testing.T) {
 	}
 	if s := res.Harness["copilot"]; s == nil || !s.NoReview {
 		t.Fatalf("the score doesn't say review was off: %+v", s)
+	}
+}
+
+func TestRunRetriesAFailedAnswer(t *testing.T) {
+	log := fakePath(t)
+	root := packRepo(t, "flaky")
+	res, err := Run(testConfig(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers := 0
+	for _, c := range calls(t, log) {
+		if strings.HasPrefix(c.args, "answer ") {
+			answers++
+		}
+	}
+	if s := res.Harness["copilot"]; answers != 2 || len(s.Failed) != 0 {
+		t.Fatalf("want the answer retried once and the lane done: %d answers, failed %v", answers, s.Failed)
 	}
 }
