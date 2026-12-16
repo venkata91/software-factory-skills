@@ -14,6 +14,10 @@ on:
         description: comma-separated task ids to run (default all)
         required: false
         default: ""
+      peek:
+        description: print the worker screens while the eval runs
+        type: boolean
+        default: false
   pull_request:
     types: [labeled, synchronize]
 
@@ -98,9 +102,23 @@ jobs:
           # has no blocking findings to compare.
           AK_CLAUDE: /usr/bin/true
           ONLY: ${{ inputs.only }}
+          PEEK: ${{ inputs.peek && '1' || '' }}
         run: |
           label=$(git rev-parse --short=12 HEAD)
           mkdir -p "$RUNNER_TEMP/eval-result"
+          if [ -n "$PEEK" ]; then
+            # Print each worker's screen now and then, to see where it waits.
+            ( while sleep 45; do
+                for sock in /tmp/tmux-"$(id -u)"/ak-*; do
+                  [ -S "$sock" ] || continue
+                  for t in $(tmux -S "$sock" ls -F '#S' 2>/dev/null); do
+                    echo "::group::screen $t"
+                    tmux -S "$sock" capture-pane -p -t "$t" | tail -n 30
+                    echo "::endgroup::"
+                  done
+                done
+              done ) &
+          fi
           go run ./tools/eval -harness copilot -no-review -ak "$RUNNER_TEMP/ak" -parallel 4 \
             ${ONLY:+-only "$ONLY"} -keep -work "$RUNNER_TEMP/eval-work" \
             -out "$RUNNER_TEMP/eval-result/$label.json"
