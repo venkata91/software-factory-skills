@@ -23,13 +23,15 @@ func TestFixturesTasksValidate(t *testing.T) {
 		}
 		mix[key]++
 	}
-	want := map[string]int{"feature/go": 4, "feature/python": 2, "bug": 2, "refactor": 1, "ambiguous": 1}
-	if len(tasks) != 10 || len(mix) != len(want) {
-		t.Fatalf("got %d tasks, mix %v, want 10 with %v", len(tasks), mix, want)
+	// The miner adds tasks, so this holds the floor the set was built with,
+	// not its exact size.
+	min := map[string]int{"feature/go": 4, "feature/python": 2, "bug": 2, "refactor": 1, "ambiguous": 1}
+	if len(tasks) < 10 {
+		t.Errorf("%d tasks, want at least 10", len(tasks))
 	}
-	for k, n := range want {
-		if mix[k] != n {
-			t.Errorf("%s: %d tasks, want %d", k, mix[k], n)
+	for k, n := range min {
+		if mix[k] < n {
+			t.Errorf("%s: %d tasks, want at least %d", k, mix[k], n)
 		}
 	}
 }
