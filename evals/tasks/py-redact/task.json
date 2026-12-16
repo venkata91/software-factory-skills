@@ -1,0 +1,13 @@
+{
+  "id": "py-redact",
+  "lang": "python",
+  "kind": "feature",
+  "fixture": "evals/fixtures/py-notes.bundle",
+  "base": "main",
+  "task": "Add notes/redact.py with redact(text, env), where env is a dict of environment variables. Each value of a variable whose name contains TOKEN, KEY, SECRET or PASSWORD, and that is at least 8 characters long, is replaced in text with [redacted NAME]. Replace longer values first, so a value that contains another is still caught whole. Add tests.",
+  "checks": [
+    "python3 -m unittest discover -s tests -t ."
+  ],
+  "review": true,
+  "timeout_min": 20
+}

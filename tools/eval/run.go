@@ -1,0 +1,520 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/venkata91/software-factory-skills/tools/internal/result"
+)
+
+// answer is what the runner tells a worker that asks a question. Evals have
+// no human, so a call the brief left open should end as a ruling.
+const answer = "Decide yourself and record a ruling."
+
+// harnessArg is ak submit's -harness for each harness the runner takes.
+var harnessArg = map[string]string{"copilot": "copilot", "claude": "claude-code"}
+
+// Config is one eval run.
+type Config struct {
+	Pack      string   // a checkout of the skills repo; its committed HEAD is what runs
+	Harnesses []string // copilot, claude
+	Only      []string // task ids, or all of them
+	AK        string   // the ak binary
+	Work      string   // where the throwaway kernel homes go
+	Out       string   // the result file (default <pack>/evals/results/<label>.json)
+	Label     string   // the result's version (default the commit's first 12 characters)
+	Parallel  int      // tasks at once
+	Poll      time.Duration
+	Minute    time.Duration // how long a task's timeout_min minute is; tests shorten it
+	Keep      bool          // keep each task's kernel home and checkout
+	NoReview  bool          // submit every task without a review, whatever the task says
+	Log       io.Writer
+}
+
+// Run gives every task to a worker on each harness, each in a kernel home
+// of its own with the pack pinned, and writes the result.
+func Run(cfg Config) (*result.Result, error) {
+	if cfg.Log == nil {
+		cfg.Log = io.Discard
+	}
+	root, err := filepath.Abs(cfg.Pack)
+	if err != nil {
+		return nil, err
+	}
+	if out, err := gitOut(root, "status", "--porcelain", "--", "plugins", "evals/tasks", "evals/fixtures"); err != nil {
+		return nil, err
+	} else if out != "" {
+		return nil, fmt.Errorf("commit or stash these first, since a result is keyed to the committed pack:\n%s", out)
+	}
+	commit, err := gitOut(root, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	pack, err := gitOut(root, "rev-parse", "HEAD:plugins/factory-worker")
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := LoadTasks(root)
+	if err != nil {
+		return nil, err
+	}
+	if tasks, err = pick(tasks, cfg.Only); err != nil {
+		return nil, err
+	}
+	for _, h := range cfg.Harnesses {
+		if harnessArg[h] == "" {
+			return nil, fmt.Errorf("unknown harness %q: want copilot or claude", h)
+		}
+	}
+	if cfg.Label == "" {
+		cfg.Label = commit[:12]
+	}
+	all, err := LoadTasks(root)
+	if err != nil {
+		return nil, err
+	}
+	partial := len(tasks) < len(all)
+	out := cfg.Out
+	if out == "" {
+		// A partial run stays out of evals/results, so it can't be
+		// committed as the result a release reads.
+		out = filepath.Join(root, "evals", "results", cfg.Label+".json")
+		if partial {
+			out = filepath.Join(cfg.Work, cfg.Label+"-partial.json")
+		}
+	}
+	if cfg.Parallel < 1 {
+		cfg.Parallel = 1
+	}
+	if err := os.MkdirAll(cfg.Work, 0o755); err != nil {
+		return nil, err
+	}
+	work, err := os.MkdirTemp(cfg.Work, "run-")
+	if err != nil {
+		return nil, err
+	}
+	if work, err = filepath.Abs(work); err != nil {
+		return nil, err
+	}
+	if !cfg.Keep {
+		defer os.RemoveAll(work)
+	}
+	// ak skills pin takes a tag, so the runner tags HEAD in a clone of its own
+	// and leaves the checkout's tags alone.
+	clone, tag := filepath.Join(work, "pack"), "eval-"+commit[:12]
+	if _, err := gitOut(work, "clone", "-q", root, clone); err != nil {
+		return nil, err
+	}
+	if _, err := gitOut(clone, "-c", "advice.detachedHead=false", "checkout", "-q", commit); err != nil {
+		return nil, err
+	}
+	if _, err := gitOut(clone, "tag", tag, commit); err != nil {
+		return nil, err
+	}
+
+	res := &result.Result{Version: cfg.Label, Commit: commit, Pack: pack, Date: time.Now().UTC().Format(time.RFC3339),
+		Partial: partial, Harness: map[string]*result.Score{}}
+	defs, err := result.DefsAt(root, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	res.Defs = map[string]result.Def{}
+	for _, t := range tasks {
+		res.Tasks = append(res.Tasks, t.ID)
+		res.Defs[t.ID] = defs[t.ID]
+	}
+	if err := result.CheckWrite(out, res); err != nil {
+		return nil, err
+	}
+	type job struct {
+		harness string
+		task    Task
+	}
+	jobs := make(chan job)
+	var mu sync.Mutex
+	outcomes := map[string][]outcome{}
+	var wg sync.WaitGroup
+	for range cfg.Parallel {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				r := &runner{cfg: cfg, root: root, pack: clone, tag: tag, harness: j.harness,
+					dir: filepath.Join(work, j.harness+"-"+j.task.ID)}
+				o := r.run(j.task)
+				mu.Lock()
+				outcomes[j.harness] = append(outcomes[j.harness], o)
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, h := range cfg.Harnesses {
+		for _, t := range tasks {
+			jobs <- job{h, t}
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	for _, h := range cfg.Harnesses {
+		res.Harness[h] = tally(outcomes[h])
+		res.Harness[h].NoReview = cfg.NoReview
+	}
+	broken := res.Eligible() != nil && !partial
+	if broken && cfg.Out == "" {
+		// Like a partial run, a broken one stays out of evals/results.
+		out = filepath.Join(cfg.Work, cfg.Label+"-infra.json")
+	}
+	if err := result.Write(out, res); err != nil {
+		return nil, err
+	}
+	if broken {
+		return res, fmt.Errorf("%v: wrote %s, which no release will count", res.Eligible(), out)
+	}
+	return res, nil
+}
+
+func pick(tasks []Task, only []string) ([]Task, error) {
+	if len(only) == 0 {
+		return tasks, nil
+	}
+	byID := map[string]Task{}
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	var out []Task
+	seen := map[string]bool{}
+	for _, id := range only {
+		t, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("no task %q", id)
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// outcome is how one task went: the kernel's scorecard of its home, and why
+// it failed, if it did.
+type outcome struct {
+	task   string
+	score  akScore
+	failed string
+	infra  bool // failed before the worker got a fair go: setup, the supervisor or ak broke
+}
+
+// akScore is the part of ak scorecard -json -failures the runner reads.
+type akScore struct {
+	Rows []struct {
+		Lanes     int `json:"lanes"`
+		Checked   int `json:"checked"`
+		FirstPass int `json:"first_pass"`
+		Rulings   int `json:"rulings"`
+	} `json:"rows"`
+	Failures []struct {
+		Blocking  []string `json:"blocking"`
+		Questions []string `json:"questions"`
+	} `json:"failures"`
+}
+
+// laneView is the part of a lane in ak status -json the runner reads.
+type laneView struct {
+	ID           string
+	Pack         string
+	State        string
+	ParkedReason string
+	Questions    []struct {
+		ID       int64
+		Question string
+		Status   string
+	}
+}
+
+// tally adds up the tasks of one harness. Blocking findings and questions
+// come from -failures, since the scorecard's own counts take only lanes
+// that reached a PR, and an eval lane delivers locally.
+func tally(outs []outcome) *result.Score {
+	s := &result.Score{Tasks: len(outs)}
+	for _, o := range outs {
+		for _, r := range o.score.Rows {
+			s.Lanes += r.Lanes
+			s.Checked += r.Checked
+			s.FirstPasses += r.FirstPass
+			s.Rulings += r.Rulings
+		}
+		for _, f := range o.score.Failures {
+			s.Blocking += len(f.Blocking)
+			s.Questions += len(f.Questions)
+		}
+		switch {
+		case o.infra:
+			s.Infra = append(s.Infra, o.task)
+		case o.failed != "":
+			s.Failed = append(s.Failed, o.task)
+		}
+	}
+	s.Fill()
+	return s
+}
+
+type runner struct {
+	cfg               Config
+	root, pack, tag   string
+	harness, dir      string
+	task              string
+	home, repo, svLog string
+}
+
+func (r *runner) say(format string, a ...any) {
+	fmt.Fprintf(r.cfg.Log, "%s %s: %s\n", r.harness, r.task, fmt.Sprintf(format, a...))
+}
+
+func (r *runner) run(t Task) outcome {
+	r.task = t.ID
+	o := outcome{task: t.ID}
+	start := time.Now()
+	if !r.cfg.Keep {
+		defer os.RemoveAll(r.dir)
+	}
+	if err := r.setup(t); err != nil {
+		o.failed, o.infra = "setup: "+err.Error(), true
+		r.say("failed: %s", o.failed)
+		return o
+	}
+	stop, err := r.supervise()
+	if err != nil {
+		o.failed, o.infra = "supervisor: "+err.Error(), true
+		r.say("failed: %s", o.failed)
+		return o
+	}
+	o.failed, o.infra = r.lane(t)
+	// Without the scorecard there is nothing to count, whatever the lane did.
+	if out, err := r.ak("scorecard", "-json", "-failures"); err != nil {
+		o.failed, o.infra = "scorecard: "+err.Error(), true
+	} else if err := json.Unmarshal([]byte(out), &o.score); err != nil {
+		o.failed, o.infra = "scorecard: "+err.Error(), true
+	}
+	stop()
+	took := time.Since(start).Round(time.Second)
+	if o.infra {
+		r.say("infrastructure failure after %s: %s", took, o.failed)
+	} else if o.failed != "" {
+		r.say("failed after %s: %s", took, o.failed)
+	} else {
+		r.say("done in %s", took)
+	}
+	return o
+}
+
+// setup clones the fixture behind a bare origin, as a local lane counts its
+// commits against origin/<base>, and pins the pack in a fresh home.
+func (r *runner) setup(t Task) error {
+	r.home, r.repo = filepath.Join(r.dir, "home"), filepath.Join(r.dir, "repo")
+	r.svLog = filepath.Join(r.dir, "supervise.log")
+	if err := os.MkdirAll(r.home, 0o700); err != nil {
+		return err
+	}
+	origin := filepath.Join(r.dir, "origin.git")
+	if _, err := gitOut(r.dir, "clone", "-q", "--bare", filepath.Join(r.root, t.Fixture), origin); err != nil {
+		return err
+	}
+	if _, err := gitOut(r.dir, "clone", "-q", "-b", t.Base, origin, r.repo); err != nil {
+		return err
+	}
+	for _, kv := range [][2]string{{"user.name", "factory eval"}, {"user.email", "eval@example.invalid"}} {
+		if _, err := gitOut(r.repo, "config", kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	_, err := r.ak("skills", "pin", "-repo", r.pack, r.tag)
+	return err
+}
+
+// supervise starts a supervisor for the home and returns what stops it.
+func (r *runner) supervise() (func(), error) {
+	logf, err := os.Create(r.svLog)
+	if err != nil {
+		return nil, err
+	}
+	c := exec.Command(r.cfg.AK, "supervise", "-max-live", "2")
+	c.Env, c.Stdout, c.Stderr = r.env(), logf, logf
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		logf.Close()
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() { c.Wait(); close(done) }()
+	stop := func() {
+		syscall.Kill(-c.Process.Pid, syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+			<-done
+		}
+		logf.Close()
+		// The supervisor's tmux server outlives it, with any worker still on it.
+		if tmux, err := exec.LookPath("tmux"); err == nil {
+			exec.Command(tmux, "-L", homeTag(r.home), "kill-server").Run()
+		}
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		b, _ := os.ReadFile(r.svLog)
+		if bytes.Contains(b, []byte("supervising")) {
+			return stop, nil
+		}
+		select {
+		case <-done:
+			logf.Close()
+			return nil, fmt.Errorf("exited: %s", strings.TrimSpace(string(b)))
+		default:
+		}
+		if time.Now().After(deadline) {
+			stop()
+			return nil, fmt.Errorf("didn't start in 30s: %s", strings.TrimSpace(string(b)))
+		}
+	}
+}
+
+// lane submits the task and waits for its lane, answering its questions. It
+// returns why the lane failed, or "" when it finished done, and whether ak
+// broke rather than the worker.
+func (r *runner) lane(t Task) (string, bool) {
+	args := []string{"submit", "-repo", r.repo, "-base", t.Base, "-deliver", "local", "-harness", harnessArg[r.harness]}
+	if t.Review && !r.cfg.NoReview {
+		args = append(args, "-review")
+	} else {
+		args = append(args, "-no-review")
+	}
+	for _, c := range t.Checks {
+		args = append(args, "-check", c)
+	}
+	args = append(args, "-title", t.ID, t.Task)
+	out, err := r.ak(args...)
+	if err != nil {
+		return "submit: " + err.Error(), true
+	}
+	f := strings.Fields(out)
+	if len(f) == 0 {
+		return "submit printed no lane", true
+	}
+	id := f[0]
+	answered := map[int64]bool{}
+	seen := false // whether ak status ever showed the lane
+	deadline := time.Now().Add(time.Duration(t.TimeoutMin) * r.cfg.Minute)
+	for ; ; time.Sleep(r.cfg.Poll) {
+		if time.Now().After(deadline) {
+			r.ak("cancel", id)
+			if !seen {
+				return fmt.Sprintf("ak status never showed %s in %d min", id, t.TimeoutMin), true
+			}
+			return fmt.Sprintf("timed out after %d min", t.TimeoutMin), false
+		}
+		out, err := r.ak("status", "-json")
+		if err != nil {
+			continue
+		}
+		var views []laneView
+		if err := json.Unmarshal([]byte(out), &views); err != nil {
+			continue
+		}
+		var l *laneView
+		for i := range views {
+			if views[i].ID == id {
+				l = &views[i]
+			}
+		}
+		if l == nil {
+			continue
+		}
+		seen = true
+		// A question counts as answered once ak answer succeeds. Until then
+		// it's tried again on every poll while the lane still shows it open.
+		for _, q := range l.Questions {
+			if answered[q.ID] || (q.Status != "" && q.Status != "open") {
+				continue
+			}
+			if _, err := r.ak("answer", id, answer); err == nil {
+				answered[q.ID] = true
+			} else {
+				r.say("answering question %d failed, trying again: %v", q.ID, err)
+			}
+		}
+		switch {
+		case l.State == "done":
+			return "", false
+		case l.State == "failed" || l.State == "cancelled" || l.State == "closed":
+			return "lane " + l.State, false
+		case l.State == "parked" && l.ParkedReason == "blocked":
+			return "lane parked blocked", false
+		}
+	}
+}
+
+// ak runs one ak command against the task's home.
+func (r *runner) ak(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	c := exec.CommandContext(ctx, r.cfg.AK, args...)
+	c.Env = r.env()
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	out, err := c.Output()
+	if err != nil {
+		return string(out), fmt.Errorf("ak %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
+}
+
+// env is this process's environment with the task's home, and without what
+// would tie ak to a worker run or the user's own kernel.
+func (r *runner) env() []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "AK_HOME", "AK_LANE", "AK_RUN_DIR", "AK_TOKEN", "AK_BIN", "AK_NOTIFY_CMD":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "AK_HOME="+r.home)
+}
+
+// homeTag is ak's name for a home's tmux socket.
+func homeTag(home string) string {
+	sum := sha256.Sum256([]byte(home))
+	return "ak-" + hex.EncodeToString(sum[:4])
+}
+
+func gitOut(dir string, args ...string) (string, error) {
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	out, err := c.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(stderr.String()))
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}

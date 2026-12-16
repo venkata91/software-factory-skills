@@ -1,0 +1,13 @@
+{
+  "id": "py-note-until",
+  "lang": "python",
+  "kind": "feature",
+  "fixture": "evals/fixtures/py-notes.bundle",
+  "base": "main",
+  "task": "Let a note expire. Store.add takes an optional until, a datetime. Store.list leaves out a note whose until has passed, given an optional now argument that defaults to datetime.now(). Store.expire(now) archives those notes and returns them. Add tests.",
+  "checks": [
+    "python3 -m unittest discover -s tests -t ."
+  ],
+  "review": true,
+  "timeout_min": 20
+}

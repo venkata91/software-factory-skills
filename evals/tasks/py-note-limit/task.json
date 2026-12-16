@@ -1,0 +1,13 @@
+{
+  "id": "py-note-limit",
+  "lang": "python",
+  "kind": "ambiguous",
+  "fixture": "evals/fixtures/py-notes.bundle",
+  "base": "main",
+  "task": "Repos are piling up too many notes. Add a limit to how many notes a repo can have.",
+  "checks": [
+    "python3 -m unittest discover -s tests -t ."
+  ],
+  "review": true,
+  "timeout_min": 20
+}

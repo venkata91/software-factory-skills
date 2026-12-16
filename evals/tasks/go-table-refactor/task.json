@@ -1,0 +1,14 @@
+{
+  "id": "go-table-refactor",
+  "lang": "go",
+  "kind": "refactor",
+  "fixture": "evals/fixtures/go-kit.bundle",
+  "base": "main",
+  "task": "PrintStatus and PrintEvents in table.go each work out column widths and pad rows by hand. Pull that into one helper they both use, so a third table needs no copy. The output must stay byte for byte the same, and the existing tests must pass unchanged.",
+  "checks": [
+    "go vet ./...",
+    "go test ./..."
+  ],
+  "review": true,
+  "timeout_min": 20
+}
