@@ -2,5 +2,15 @@
   "name": "factory-worker",
   "version": "0.0.1",
   "description": "Skills agent-kernel loads into every worker. They write, test and fix code in the lane's worktree and never deliver it.",
-  "keywords": ["agent-kernel", "worker", "tdd", "debugging"]
+  "author": {
+    "name": "venkata91"
+  },
+  "repository": "https://github.com/venkata91/software-factory-skills",
+  "license": "MIT",
+  "keywords": [
+    "agent-kernel",
+    "worker",
+    "tdd",
+    "debugging"
+  ]
 }
