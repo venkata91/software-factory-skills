@@ -377,3 +377,19 @@ func TestRunFailsOnInfrastructureAndKeepsTheResultOutOfReleases(t *testing.T) {
 		})
 	}
 }
+
+func TestRunRecordsTheTaskAndFixtureHashes(t *testing.T) {
+	fakePath(t)
+	root := packRepo(t, "quick", "asks")
+	cfg := testConfig(root)
+	cfg.Only = []string{"quick"}
+	res, err := Run(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]result.Def{"quick": {Task: git(t, root, "rev-parse", "HEAD:evals/tasks/quick"),
+		Fixture: git(t, root, "rev-parse", "HEAD:evals/fixtures/fx.bundle")}}
+	if !reflect.DeepEqual(res.Defs, want) {
+		t.Fatalf("defs %+v, want %+v", res.Defs, want)
+	}
+}

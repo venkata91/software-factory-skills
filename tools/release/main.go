@@ -17,7 +17,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -76,7 +75,7 @@ func release(c config) error {
 	if err != nil {
 		return err
 	}
-	headTasks, err := taskIDs(c.Dir, "HEAD")
+	headTasks, err := result.DefsAt(c.Dir, "HEAD")
 	if err != nil {
 		return err
 	}
@@ -87,11 +86,11 @@ func release(c config) error {
 	head := result.ForPack(results, pack, headTasks)
 	if head == nil {
 		for _, r := range results {
-			if why := r.Eligible(); r.Pack == pack && !r.Partial && why != nil && result.SameTasks(r.Tasks, headTasks) {
+			if why := r.Eligible(); r.Pack == pack && !r.Partial && why != nil && result.SameDefs(r.Defs, headTasks) {
 				return fmt.Errorf("no eval result a release can count for HEAD's pack %s: %v. Run the eval again", pack[:12], why)
 			}
 		}
-		return fmt.Errorf("no complete eval result in %s for HEAD's pack %s and its %d tasks: run go run ./tools/eval with no -only, or download the eval workflow's result, and commit it", c.Results, pack[:12], len(headTasks))
+		return fmt.Errorf("no complete eval result in %s for HEAD's pack %s and its %d tasks as they are now: run go run ./tools/eval with no -only, or download the eval workflow's result, and commit it", c.Results, pack[:12], len(headTasks))
 	}
 
 	var base *result.Result
@@ -107,7 +106,7 @@ func release(c config) error {
 		if err != nil {
 			return err
 		}
-		baseTasks, err := taskIDs(c.Dir, prev)
+		baseTasks, err := result.DefsAt(c.Dir, prev)
 		if err != nil {
 			return err
 		}
@@ -121,8 +120,8 @@ func release(c config) error {
 		case basePack == pack:
 			fmt.Fprintf(c.Out, "same pack as %s, the worker skills didn't change, so there is nothing to compare\n", prev)
 			base, compare = nil, false
-		case !result.SameTasks(baseTasks, headTasks):
-			return fmt.Errorf("the eval tasks changed since %s, so its result doesn't compare with HEAD's: pass -no-baseline to tag anyway", prev)
+		case !result.SameDefs(baseTasks, headTasks):
+			return fmt.Errorf("the eval tasks changed since %s (added, removed, or a brief, check or fixture edited), so its result doesn't compare with HEAD's: pass -no-baseline to tag anyway", prev)
 		case base == nil:
 			return fmt.Errorf("%s has no complete eval result for its pack %s in its tree, so there is nothing to compare with: pass -no-baseline to tag anyway", prev, basePack[:12])
 		default:
@@ -182,21 +181,6 @@ func resultsAt(repo, ref, dir string) ([]*result.Result, error) {
 		rs = append(rs, r)
 	}
 	return rs, nil
-}
-
-// taskIDs lists the eval tasks in ref's tree.
-func taskIDs(dir, ref string) ([]string, error) {
-	out, err := git(dir, "ls-tree", "--name-only", ref, "evals/tasks/")
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for _, p := range strings.Fields(out) {
-		if id := filepath.Base(p); id != ".gitkeep" {
-			ids = append(ids, id)
-		}
-	}
-	return ids, nil
 }
 
 // latestTag is the highest vX.Y.Z tag, or "" when there is none. It goes

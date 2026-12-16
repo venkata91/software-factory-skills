@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -20,8 +21,76 @@ type Result struct {
 	Pack    string            `json:"pack"`
 	Date    string            `json:"date"` // RFC 3339, UTC
 	Tasks   []string          `json:"tasks"`
+	Defs    map[string]Def    `json:"defs"`              // what each task was when it ran
 	Partial bool              `json:"partial,omitempty"` // ran only some of the tasks, so no release counts it
 	Harness map[string]*Score `json:"harness"`
+}
+
+// Def is the git hashes of one task as it ran: its evals/tasks/<id> tree
+// (the brief and checks) and its fixture bundle's blob. A task edited in
+// place keeps its id but gets a new Def, so old results stop matching it.
+type Def struct {
+	Task    string `json:"task"`
+	Fixture string `json:"fixture"`
+}
+
+// SameDefs says whether a and b are the same tasks, each as it was.
+func SameDefs(a, b map[string]Def) bool {
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	for id, d := range a {
+		if e, ok := b[id]; !ok || e != d {
+			return false
+		}
+	}
+	return true
+}
+
+// DefsAt reads the Def of every task in ref's tree of the repo at dir.
+func DefsAt(dir, ref string) (map[string]Def, error) {
+	out, err := git(dir, "ls-tree", ref, "evals/tasks/")
+	if err != nil {
+		return nil, err
+	}
+	defs := map[string]Def{}
+	for _, l := range strings.Split(out, "\n") {
+		meta, path, ok := strings.Cut(l, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 3 || f[1] != "tree" {
+			continue
+		}
+		b, err := git(dir, "show", ref+":"+path+"/task.json")
+		if err != nil {
+			return nil, err
+		}
+		var t struct {
+			Fixture string `json:"fixture"`
+		}
+		if err := json.Unmarshal([]byte(b), &t); err != nil {
+			return nil, fmt.Errorf("%s:%s/task.json: %w", ref, path, err)
+		}
+		d := Def{Task: f[2]}
+		if t.Fixture != "" {
+			if d.Fixture, err = git(dir, "rev-parse", ref+":"+t.Fixture); err != nil {
+				return nil, err
+			}
+		}
+		defs[filepath.Base(path)] = d
+	}
+	return defs, nil
+}
+
+func git(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // SameTasks says whether a and b name the same tasks, in any order.
@@ -152,17 +221,18 @@ func LoadDir(dir string) ([]*Result, error) {
 	return out, nil
 }
 
-// ForPack merges the complete runs of tasks on pack into one, taking the
-// newest run of each harness. Runs that aren't Eligible and runs of other
-// tasks don't count. It returns nil when none fits.
-func ForPack(rs []*Result, pack string, tasks []string) *Result {
+// ForPack merges the complete runs of the tasks in defs on pack into one,
+// taking the newest run of each harness. Runs that aren't Eligible and runs
+// of other tasks, or of these tasks as they were before an edit, don't
+// count. It returns nil when none fits.
+func ForPack(rs []*Result, pack string, defs map[string]Def) *Result {
 	var out *Result
 	for _, r := range rs {
-		if r.Pack != pack || r.Eligible() != nil || !SameTasks(r.Tasks, tasks) {
+		if r.Pack != pack || r.Eligible() != nil || !SameDefs(r.Defs, defs) {
 			continue
 		}
 		if out == nil {
-			out = &Result{Version: r.Version, Commit: r.Commit, Pack: r.Pack, Date: r.Date, Tasks: r.Tasks,
+			out = &Result{Version: r.Version, Commit: r.Commit, Pack: r.Pack, Date: r.Date, Tasks: r.Tasks, Defs: r.Defs,
 				Harness: map[string]*Score{}}
 		}
 		for name, s := range r.Harness {
@@ -191,12 +261,12 @@ func CheckWrite(path string, r *Result) error {
 }
 
 // Write saves r at path, keeping the other harnesses of a result already
-// there for the same pack and tasks. It refuses what CheckWrite refuses.
+// there for the same pack and the same tasks, each as it was. It refuses what CheckWrite refuses.
 func Write(path string, r *Result) error {
 	if err := CheckWrite(path, r); err != nil {
 		return err
 	}
-	if old, err := Load(path); err == nil && old.Pack == r.Pack && old.Partial == r.Partial && SameTasks(old.Tasks, r.Tasks) {
+	if old, err := Load(path); err == nil && old.Pack == r.Pack && old.Partial == r.Partial && SameDefs(old.Defs, r.Defs) {
 		for name, s := range old.Harness {
 			if r.Harness[name] == nil && len(s.Infra) == 0 {
 				r.Harness[name] = s

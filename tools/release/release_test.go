@@ -27,14 +27,16 @@ func run(t *testing.T, dir string, args ...string) string {
 
 // repo is a skills repo with one commit of the pack.
 func repo(t *testing.T) string {
+	t.Helper()
 	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"} {
 		t.Setenv(k, v)
 	}
 	dir := t.TempDir()
 	run(t, dir, "init", "-q", "-b", "main")
 	write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "one\n")
-	write(t, dir, "evals/tasks/t1/task.json", "{}\n")
-	write(t, dir, "evals/tasks/t2/task.json", "{}\n")
+	write(t, dir, "evals/fixtures/f.bundle", "one\n")
+	write(t, dir, "evals/tasks/t1/task.json", `{"id":"t1","fixture":"evals/fixtures/f.bundle","task":"do t1"}`+"\n")
+	write(t, dir, "evals/tasks/t2/task.json", `{"id":"t2","fixture":"evals/fixtures/f.bundle","task":"do t2"}`+"\n")
 	commit(t, dir, "pack")
 	remote := filepath.Join(t.TempDir(), "origin.git")
 	run(t, dir, "init", "-q", "--bare", remote)
@@ -79,8 +81,16 @@ func addRun(t *testing.T, dir, label string, s *result.Score, partial bool, task
 	for i := range tasks {
 		tasks[i] = filepath.Base(tasks[i])
 	}
+	all, err := result.DefsAt(dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := map[string]result.Def{}
+	for _, id := range tasks {
+		defs[id] = all[id]
+	}
 	r := &result.Result{Version: label, Pack: run(t, dir, "rev-parse", "HEAD:plugins/factory-worker"),
-		Date: "2026-01-01T00:00:00Z", Tasks: tasks, Partial: partial, Harness: map[string]*result.Score{"copilot": s}}
+		Date: "2026-01-01T00:00:00Z", Tasks: tasks, Defs: defs, Partial: partial, Harness: map[string]*result.Score{"copilot": s}}
 	if err := result.Write(filepath.Join(dir, "evals/results", label+".json"), r); err != nil {
 		t.Fatal(err)
 	}
@@ -220,8 +230,12 @@ func TestReleaseReadsTheBaselineFromTheTag(t *testing.T) {
 	soft := score()
 	soft.FirstPasses = 0
 	soft.Fill()
+	defs, err := result.DefsAt(dir, "v0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := &result.Result{Version: "a", Pack: run(t, dir, "rev-parse", "v0.1.0:plugins/factory-worker"), Date: "2026-06-01T00:00:00Z",
-		Tasks: []string{"t1", "t2"}, Harness: map[string]*result.Score{"copilot": soft}}
+		Tasks: []string{"t1", "t2"}, Defs: defs, Harness: map[string]*result.Score{"copilot": soft}}
 	if err := os.WriteFile(filepath.Join(dir, "evals/results/a.json"), mustJSON(t, r), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +246,7 @@ func TestReleaseReadsTheBaselineFromTheTag(t *testing.T) {
 	bad := score()
 	bad.FirstPasses = 2
 	addResult(t, dir, "b", bad)
-	err := release(cfg(dir, "v0.2.0"))
+	err = release(cfg(dir, "v0.2.0"))
 	if err == nil || !strings.Contains(err.Error(), "regression") {
 		t.Fatalf("want the tag's own baseline to catch the regression, got %v", err)
 	}
@@ -335,5 +349,40 @@ func TestReleaseRefusesAnInfrastructureFailureEvenWithNoBaseline(t *testing.T) {
 	err := release(c)
 	if err == nil || !strings.Contains(err.Error(), "infrastructure") || tags(t, dir) != "" {
 		t.Fatalf("got %v, tags %q", err, tags(t, dir))
+	}
+}
+
+func TestReleaseWantsAResultForTheTasksAsTheyAreNow(t *testing.T) {
+	for name, edit := range map[string]func(t *testing.T, dir string){
+		"brief": func(t *testing.T, dir string) {
+			write(t, dir, "evals/tasks/t1/task.json", `{"id":"t1","fixture":"evals/fixtures/f.bundle","task":"do more"}`+"\n")
+		},
+		"fixture": func(t *testing.T, dir string) { write(t, dir, "evals/fixtures/f.bundle", "two\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := repo(t)
+			addResult(t, dir, "a", score())
+			tag(t, dir, "v0.1.0")
+			write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "two\n")
+			commit(t, dir, "skill")
+			addResult(t, dir, "b", score())
+			edit(t, dir)
+			commit(t, dir, "edit a task")
+			// b ran the old task, so it doesn't count for HEAD.
+			if err := release(cfg(dir, "v0.2.0")); err == nil || !strings.Contains(err.Error(), "no complete eval result") {
+				t.Fatalf("stale result: got %v", err)
+			}
+			// A run of the edited task does, but the tag ran the old one.
+			addResult(t, dir, "c", score())
+			err := release(cfg(dir, "v0.2.0"))
+			if err == nil || !strings.Contains(err.Error(), "tasks changed") || strings.Contains(tags(t, dir), "v0.2.0") {
+				t.Fatalf("against the tag: got %v, tags %q", err, tags(t, dir))
+			}
+			c := cfg(dir, "v0.2.0")
+			c.NoBaseline = true
+			if err := release(c); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

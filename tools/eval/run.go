@@ -127,8 +127,14 @@ func Run(cfg Config) (*result.Result, error) {
 
 	res := &result.Result{Version: cfg.Label, Commit: commit, Pack: pack, Date: time.Now().UTC().Format(time.RFC3339),
 		Partial: partial, Harness: map[string]*result.Score{}}
+	defs, err := result.DefsAt(root, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	res.Defs = map[string]result.Def{}
 	for _, t := range tasks {
 		res.Tasks = append(res.Tasks, t.ID)
+		res.Defs[t.ID] = defs[t.ID]
 	}
 	if err := result.CheckWrite(out, res); err != nil {
 		return nil, err
