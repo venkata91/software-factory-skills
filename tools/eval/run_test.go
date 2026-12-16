@@ -314,3 +314,34 @@ func TestRunRetriesAFailedAnswer(t *testing.T) {
 		t.Fatalf("want the answer retried once and the lane done: %d answers, failed %v", answers, s.Failed)
 	}
 }
+
+func TestRunOnlyWritesAPartialResultOutsideResults(t *testing.T) {
+	fakePath(t)
+	root := packRepo(t, "quick", "asks")
+	cfg := testConfig(root)
+	cfg.Only = []string{"quick"}
+	res, err := Run(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Partial {
+		t.Fatal("a -only run isn't marked partial")
+	}
+	if _, err := os.Stat(filepath.Join(root, "evals", "results", "test.json")); !os.IsNotExist(err) {
+		t.Fatalf("a partial run wrote to evals/results: %v", err)
+	}
+	if got, err := result.Load(filepath.Join(cfg.Work, "test-partial.json")); err != nil || !got.Partial {
+		t.Fatalf("partial result: %+v %v", got, err)
+	}
+
+	// Naming every task is a complete run.
+	cfg.Only = []string{"asks", "quick"}
+	if res, err := Run(cfg); err != nil || res.Partial {
+		t.Fatalf("all tasks by name: %+v %v", res, err)
+	}
+	// And a partial run can't replace it, even when pointed at it.
+	cfg.Only, cfg.Out = []string{"quick"}, filepath.Join(root, "evals", "results", "test.json")
+	if _, err := Run(cfg); err == nil || !strings.Contains(err.Error(), "partial") {
+		t.Fatalf("partial over complete: %v", err)
+	}
+}

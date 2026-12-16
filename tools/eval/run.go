@@ -82,8 +82,18 @@ func Run(cfg Config) (*result.Result, error) {
 	if cfg.Label == "" {
 		cfg.Label = commit[:12]
 	}
+	all, err := LoadTasks(root)
+	if err != nil {
+		return nil, err
+	}
+	partial := len(tasks) < len(all)
 	if cfg.Out == "" {
+		// A partial run stays out of evals/results, so it can't be
+		// committed as the result a release reads.
 		cfg.Out = filepath.Join(root, "evals", "results", cfg.Label+".json")
+		if partial {
+			cfg.Out = filepath.Join(cfg.Work, cfg.Label+"-partial.json")
+		}
 	}
 	if cfg.Parallel < 1 {
 		cfg.Parallel = 1
@@ -115,9 +125,12 @@ func Run(cfg Config) (*result.Result, error) {
 	}
 
 	res := &result.Result{Version: cfg.Label, Commit: commit, Pack: pack, Date: time.Now().UTC().Format(time.RFC3339),
-		Harness: map[string]*result.Score{}}
+		Partial: partial, Harness: map[string]*result.Score{}}
 	for _, t := range tasks {
 		res.Tasks = append(res.Tasks, t.ID)
+	}
+	if err := result.CheckWrite(cfg.Out, res); err != nil {
+		return nil, err
 	}
 	type job struct {
 		harness string
@@ -167,12 +180,16 @@ func pick(tasks []Task, only []string) ([]Task, error) {
 		byID[t.ID] = t
 	}
 	var out []Task
+	seen := map[string]bool{}
 	for _, id := range only {
 		t, ok := byID[id]
 		if !ok {
 			return nil, fmt.Errorf("no task %q", id)
 		}
-		out = append(out, t)
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, t)
+		}
 	}
 	return out, nil
 }

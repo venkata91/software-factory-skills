@@ -32,6 +32,8 @@ func repo(t *testing.T) string {
 	dir := t.TempDir()
 	run(t, dir, "init", "-q", "-b", "main")
 	write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "one\n")
+	write(t, dir, "evals/tasks/t1/task.json", "{}\n")
+	write(t, dir, "evals/tasks/t2/task.json", "{}\n")
 	commit(t, dir, "pack")
 	return dir
 }
@@ -52,12 +54,20 @@ func commit(t *testing.T, dir, msg string) {
 	run(t, dir, "commit", "-q", "-m", msg)
 }
 
-// addResult commits a result for the pack at HEAD.
+// addResult commits a complete result for the pack and tasks at HEAD.
 func addResult(t *testing.T, dir, label string, s *result.Score) {
 	t.Helper()
+	addRun(t, dir, label, s, false, strings.Fields(run(t, dir, "ls-tree", "--name-only", "HEAD", "evals/tasks/"))...)
+}
+
+func addRun(t *testing.T, dir, label string, s *result.Score, partial bool, tasks ...string) {
+	t.Helper()
 	s.Fill()
+	for i := range tasks {
+		tasks[i] = filepath.Base(tasks[i])
+	}
 	r := &result.Result{Version: label, Pack: run(t, dir, "rev-parse", "HEAD:plugins/factory-worker"),
-		Date: "2026-01-01T00:00:00Z", Harness: map[string]*result.Score{"copilot": s}}
+		Date: "2026-01-01T00:00:00Z", Tasks: tasks, Partial: partial, Harness: map[string]*result.Score{"copilot": s}}
 	if err := result.Write(filepath.Join(dir, "evals/results", label+".json"), r); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +83,7 @@ func tags(t *testing.T, dir string) string { return run(t, dir, "tag", "-l") }
 func TestReleaseRefusesWithoutAResultForHEAD(t *testing.T) {
 	dir := repo(t)
 	err := release(cfg(dir, "v0.1.0"))
-	if err == nil || !strings.Contains(err.Error(), "no eval result") || tags(t, dir) != "" {
+	if err == nil || !strings.Contains(err.Error(), "no complete eval result") || tags(t, dir) != "" {
 		t.Fatalf("got %v, tags %q", err, tags(t, dir))
 	}
 }
@@ -162,5 +172,29 @@ func TestReleasePushesTheTag(t *testing.T) {
 	}
 	if got := run(t, dir, "--git-dir="+remote, "tag", "-l"); got != "v0.1.0" {
 		t.Fatalf("remote tags %q", got)
+	}
+}
+
+func TestReleaseRefusesAPartialOrIncompleteRun(t *testing.T) {
+	dir := repo(t)
+	addRun(t, dir, "part", score(), true, "t1")
+	addRun(t, dir, "old", score(), false, "t1")
+	err := release(cfg(dir, "v0.1.0"))
+	if err == nil || !strings.Contains(err.Error(), "no complete eval result") || tags(t, dir) != "" {
+		t.Fatalf("got %v, tags %q", err, tags(t, dir))
+	}
+}
+
+func TestReleaseWantsTheBaselinesTasks(t *testing.T) {
+	dir := repo(t)
+	addResult(t, dir, "a", score())
+	run(t, dir, "tag", "v0.1.0")
+	write(t, dir, "plugins/factory-worker/skills/a/SKILL.md", "two\n")
+	write(t, dir, "evals/tasks/t3/task.json", "{}\n")
+	commit(t, dir, "skill and a task")
+	addResult(t, dir, "b", score())
+	err := release(cfg(dir, "v0.2.0"))
+	if err == nil || !strings.Contains(err.Error(), "tasks changed") || strings.Contains(tags(t, dir), "v0.2.0") {
+		t.Fatalf("got %v, tags %q", err, tags(t, dir))
 	}
 }

@@ -19,7 +19,24 @@ type Result struct {
 	Pack    string            `json:"pack"`
 	Date    string            `json:"date"` // RFC 3339, UTC
 	Tasks   []string          `json:"tasks"`
+	Partial bool              `json:"partial,omitempty"` // ran only some of the tasks, so no release counts it
 	Harness map[string]*Score `json:"harness"`
+}
+
+// SameTasks says whether a and b name the same tasks, in any order.
+func SameTasks(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	x, y := append([]string(nil), a...), append([]string(nil), b...)
+	sort.Strings(x)
+	sort.Strings(y)
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Score is how one harness did on the tasks. The ratios are nil when there
@@ -101,12 +118,13 @@ func LoadDir(dir string) ([]*Result, error) {
 	return out, nil
 }
 
-// ForPack merges the results that ran pack into one, taking the newest run
-// of each harness. It returns nil when none ran it.
-func ForPack(rs []*Result, pack string) *Result {
+// ForPack merges the complete runs of tasks on pack into one, taking the
+// newest run of each harness. Partial runs and runs of other tasks don't
+// count. It returns nil when none fits.
+func ForPack(rs []*Result, pack string, tasks []string) *Result {
 	var out *Result
 	for _, r := range rs {
-		if r.Pack != pack {
+		if r.Pack != pack || r.Partial || !SameTasks(r.Tasks, tasks) {
 			continue
 		}
 		if out == nil {
@@ -125,10 +143,26 @@ func ForPack(rs []*Result, pack string) *Result {
 	return out
 }
 
+// CheckWrite says whether Write may save r at path: a partial run never
+// replaces a complete one.
+func CheckWrite(path string, r *Result) error {
+	old, err := Load(path)
+	if err != nil {
+		return nil
+	}
+	if r.Partial && !old.Partial {
+		return fmt.Errorf("%s holds a complete run, and this one is partial: write it somewhere else", path)
+	}
+	return nil
+}
+
 // Write saves r at path, keeping the other harnesses of a result already
-// there for the same pack.
+// there for the same pack and tasks. It refuses what CheckWrite refuses.
 func Write(path string, r *Result) error {
-	if old, err := Load(path); err == nil && old.Pack == r.Pack {
+	if err := CheckWrite(path, r); err != nil {
+		return err
+	}
+	if old, err := Load(path); err == nil && old.Pack == r.Pack && old.Partial == r.Partial && SameTasks(old.Tasks, r.Tasks) {
 		for name, s := range old.Harness {
 			if r.Harness[name] == nil {
 				r.Harness[name] = s

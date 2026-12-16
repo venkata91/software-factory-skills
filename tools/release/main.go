@@ -79,9 +79,13 @@ func release(c config) error {
 	if err != nil {
 		return err
 	}
-	head := result.ForPack(results, pack)
+	headTasks, err := taskIDs(c.Dir, "HEAD")
+	if err != nil {
+		return err
+	}
+	head := result.ForPack(results, pack, headTasks)
 	if head == nil {
-		return fmt.Errorf("no eval result in %s for HEAD's pack %s: run go run ./tools/eval, or download the eval workflow's result, and commit it", c.Results, pack[:12])
+		return fmt.Errorf("no complete eval result in %s for HEAD's pack %s and its %d tasks: run go run ./tools/eval with no -only, or download the eval workflow's result, and commit it", c.Results, pack[:12], len(headTasks))
 	}
 
 	var base *result.Result
@@ -94,7 +98,14 @@ func release(c config) error {
 		if err != nil {
 			return err
 		}
-		base = result.ForPack(results, basePack)
+		baseTasks, err := taskIDs(c.Dir, prev)
+		if err != nil {
+			return err
+		}
+		if len(baseTasks) > 0 && !result.SameTasks(baseTasks, headTasks) && !c.NoBaseline {
+			return fmt.Errorf("the eval tasks changed since %s, so its result doesn't compare with HEAD's: pass -no-baseline to tag anyway", prev)
+		}
+		base = result.ForPack(results, basePack, baseTasks)
 		switch {
 		case base == nil && !c.NoBaseline:
 			return fmt.Errorf("%s has no eval result for its pack %s, so there is nothing to compare with: pass -no-baseline to tag anyway", prev, basePack[:12])
@@ -130,6 +141,21 @@ func release(c config) error {
 		fmt.Fprintln(c.Out, "pushed", c.Tag, "to", c.Remote)
 	}
 	return nil
+}
+
+// taskIDs lists the eval tasks in ref's tree.
+func taskIDs(dir, ref string) ([]string, error) {
+	out, err := git(dir, "ls-tree", "--name-only", ref, "evals/tasks/")
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, p := range strings.Fields(out) {
+		if id := filepath.Base(p); id != ".gitkeep" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // latestTag is the highest vX.Y.Z tag, or "" when there is none.
