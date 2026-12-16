@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,13 @@ const fakeAK = `#!/bin/sh
   done; printf '\n'; } >> "$AK_LOG"
 case "$1" in
   scorecard) cat "$AK_SCORECARD" ;;
-  submit) [ -n "$AK_SUBMIT_FAIL" ] && { echo refused >&2; exit 1; }; echo "l$$ queued" ;;
+  submit)
+    [ -n "$AK_SUBMIT_FAIL" ] && { echo refused >&2; exit 1; }
+    if [ -n "$AK_SUBMIT_FAIL_AFTER" ]; then
+      n=$(cat "$AK_LOG.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$AK_LOG.n"
+      [ $n -gt "$AK_SUBMIT_FAIL_AFTER" ] && { echo refused >&2; exit 1; }
+    fi
+    echo "l$$ queued" ;;
   *) echo "unexpected $1" >&2; exit 2 ;;
 esac
 `
@@ -76,6 +83,29 @@ func cfg(f *fake, repo string, now time.Time) config {
 
 var now = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
+func readState(t *testing.T, repo string) state {
+	t.Helper()
+	var st state
+	b, err := os.ReadFile(filepath.Join(repo, ".mine-mark"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	return st
+}
+
+func submits(calls [][]string) [][]string {
+	var out [][]string
+	for _, c := range calls {
+		if c[0] == "submit" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func TestNoFailuresSubmitsNothingAndAdvancesTheMark(t *testing.T) {
 	f := newFake(t, `{"since":"","rows":[],"failures":[]}`)
 	repo := skillsRepo(t)
@@ -86,17 +116,94 @@ func TestNoFailuresSubmitsNothingAndAdvancesTheMark(t *testing.T) {
 	if len(calls) != 1 || strings.Join(calls[0], " ") != "scorecard -json -failures" {
 		t.Fatalf("calls %q", calls)
 	}
-	if b, _ := os.ReadFile(filepath.Join(repo, ".mine-mark")); strings.TrimSpace(string(b)) != "2026-12-01T09:00:00Z" {
-		t.Fatalf("mark %q", b)
+	if st := readState(t, repo); st.Mark != "2026-12-01T09:00:00Z" {
+		t.Fatalf("mark %q", st.Mark)
 	}
 
-	// The next run starts from the mark.
+	// The next run looks back a week before the mark, since the kernel
+	// filters on when a lane was created and an older lane can fail later.
 	if err := mine(cfg(f, repo, now.Add(24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	calls = f.calls(t)
-	if got := strings.Join(calls[1], " "); got != "scorecard -json -failures -since 2026-12-01T09:00:00Z" {
+	if got := strings.Join(calls[1], " "); got != "scorecard -json -failures -since 2026-11-24T09:00:00Z" {
 		t.Fatalf("second run: %q", got)
+	}
+}
+
+func TestAnOldMarkFileStillWorks(t *testing.T) {
+	f := newFake(t, `{"failures":[]}`)
+	repo := skillsRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, ".mine-mark"), []byte("2026-12-01T09:00:00Z\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := mine(cfg(f, repo, now)); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.calls(t)[0], " "); got != "scorecard -json -failures -since 2026-11-24T09:00:00Z" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestProcessedFailuresAreNotSubmittedAgain(t *testing.T) {
+	f := newFake(t, twoGroups)
+	repo := skillsRepo(t)
+	if err := mine(cfg(f, repo, now)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(submits(f.calls(t))); n != 2 {
+		t.Fatalf("first run: %d submits", n)
+	}
+	// The same failures come back in the lookback window.
+	if err := mine(cfg(f, repo, now.Add(24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(submits(f.calls(t))); n != 2 {
+		t.Fatalf("the second run submitted again: %d submits in all", n)
+	}
+	if st := readState(t, repo); st.Mark != "2026-12-02T09:00:00Z" {
+		t.Fatalf("mark %q", st.Mark)
+	}
+}
+
+func TestARetryAfterAFailedSubmitSendsOnlyTheRest(t *testing.T) {
+	f := newFake(t, twoGroups)
+	repo := skillsRepo(t)
+	t.Setenv("AK_SUBMIT_FAIL_AFTER", "1")
+	if err := mine(cfg(f, repo, now)); err == nil {
+		t.Fatal("want an error")
+	}
+	st := readState(t, repo)
+	if st.Mark != "" || len(st.Submitted) != 1 || st.Submitted[0].Skill != "implement" || st.Submitted[0].Lane == "" ||
+		st.Submitted[0].Fingerprint == "" {
+		t.Fatalf("state after a failed second submit: %+v", st)
+	}
+	t.Setenv("AK_SUBMIT_FAIL_AFTER", "")
+	if err := mine(cfg(f, repo, now)); err != nil {
+		t.Fatal(err)
+	}
+	all := submits(f.calls(t))
+	if len(all) != 3 || !strings.Contains(strings.Join(all[2], " "), "-title mine: pr-fix: 1 lanes") {
+		t.Fatalf("submits %q", all)
+	}
+	if st := readState(t, repo); st.Mark == "" {
+		t.Fatal("mark not set after the retry")
+	}
+}
+
+func TestOneMinerAtATime(t *testing.T) {
+	f := newFake(t, twoGroups)
+	repo := skillsRepo(t)
+	unlock, err := lock(filepath.Join(repo, ".mine-mark"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := mine(cfg(f, repo, now)); err == nil || !strings.Contains(err.Error(), "another") {
+		t.Fatalf("got %v", err)
+	}
+	if len(f.calls(t)) != 0 {
+		t.Fatal("a second miner called ak")
 	}
 }
 
@@ -187,7 +294,7 @@ func TestAFailedSubmitKeepsTheMark(t *testing.T) {
 	if err := mine(cfg(f, repo, now)); err == nil {
 		t.Fatal("want an error")
 	}
-	if _, err := os.Stat(filepath.Join(repo, ".mine-mark")); !os.IsNotExist(err) {
-		t.Fatalf("mark written after a failed submit: %v", err)
+	if b, err := os.ReadFile(filepath.Join(repo, ".mine-mark")); err == nil && strings.Contains(string(b), `"mark"`) {
+		t.Fatalf("mark written after a failed submit: %s", b)
 	}
 }
