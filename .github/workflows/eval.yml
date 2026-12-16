@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: comma-separated task ids to run (default all)
+        required: false
+        default: ""
   pull_request:
     types: [labeled, synchronize]
 
@@ -92,12 +97,27 @@ jobs:
           # on Claude Code, so the eval runs with -no-review and its result
           # has no blocking findings to compare.
           AK_CLAUDE: /usr/bin/true
+          ONLY: ${{ inputs.only }}
         run: |
           label=$(git rev-parse --short=12 HEAD)
           mkdir -p "$RUNNER_TEMP/eval-result"
           go run ./tools/eval -harness copilot -no-review -ak "$RUNNER_TEMP/ak" -parallel 4 \
+            ${ONLY:+-only "$ONLY"} -keep -work "$RUNNER_TEMP/eval-work" \
             -out "$RUNNER_TEMP/eval-result/$label.json"
           cat "$RUNNER_TEMP/eval-result/$label.json"
+
+      # Each task's supervisor log and lane logs, so a failed lane says why.
+      # Secrets in them are masked like the rest of the job log.
+      - name: Show the kernel logs
+        if: steps.gate.outputs.run == 'true' && always()
+        run: |
+          for d in "$RUNNER_TEMP"/eval-work/run-*/*/; do
+            [ -f "$d/supervise.log" ] || continue
+            echo "::group::$(basename "$d")"
+            cat "$d/supervise.log"
+            find "$d/home/runs" -name '*.log' -print -exec tail -n 40 {} \; 2>/dev/null || true
+            echo "::endgroup::"
+          done
 
       - if: steps.gate.outputs.run == 'true' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
