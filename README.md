@@ -41,6 +41,24 @@ The numbers come from `ak scorecard -json -failures` in each home: first pass (l
 
 `-keep` keeps each task's home and checkout, to look at with `AK_HOME=<home> ak show`. A kept home has a copy of your Copilot login in `worker-home/copilot/config.json`, so delete it when you're done.
 
+## Releasing
+
+```
+go run ./tools/release -tag v0.2.0
+```
+
+A release needs a clean worktree, a new `vX.Y.Z` tag, skillcheck passing, and a committed eval result for the pack at HEAD. Results are matched on the git tree of `plugins/factory-worker`, so a result still counts after you commit it, or after a docs-only commit. The gate compares it with the result for the latest `v*` tag's pack, harness by harness, and only for harnesses both ran. It refuses when any metric got worse by more than one task's worth: one checked lane for first pass, one lane for blocking findings and questions per lane, and one for rulings and failed tasks. Otherwise it tags HEAD with the comparison in the tag message and pushes the tag. `-push=false` tags without pushing.
+
+When the latest tag has no result to compare with (v0.0.1 doesn't), the gate refuses unless you pass `-no-baseline`.
+
+The result can come from a local run or from the eval workflow. To use the workflow's, download its artifact into `evals/results/` and commit it:
+
+```
+gh run download <run-id> -R venkata91/software-factory-skills -n eval-result -D evals/results
+```
+
+`gh run list -R venkata91/software-factory-skills -w eval.yml` finds the run. Check its `pack` matches `git rev-parse HEAD:plugins/factory-worker` before you commit it.
+
 ## License
 
 MIT. The copied skills keep their authors' notices in `NOTICE`.
