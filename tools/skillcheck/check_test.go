@@ -81,6 +81,15 @@ func TestProblems(t *testing.T) {
 		{"gh with repo flag", func(f map[string]string) {
 			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then gh --repo o/r pr create.\n"
 		}, `worker skills must not deliver ("gh --repo o/r pr")`},
+		{"git push split across lines", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/scripts/x.sh"] = "#!/bin/sh\necho hi\ngit -C \"$wt\" \\\n  push origin HEAD\n"
+		}, `implement/scripts/x.sh:3: worker skills must not deliver`},
+		{"gh pr split across lines", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/scripts/x.sh"] = "gh --repo \"$R\" \\\n  pr create\n"
+		}, `implement/scripts/x.sh:1: worker skills must not deliver`},
+		{"quoted option with a space", func(f map[string]string) {
+			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then git -C 'my dir' push.\n"
+		}, `worker skills must not deliver ("git -C 'my dir' push")`},
 		{"command after a huge line", func(f map[string]string) {
 			f["plugins/factory-worker/skills/implement/data.txt"] = strings.Repeat("x", 2<<20) + "\ngit push\n"
 		}, `implement/data.txt:2: worker skills must not deliver ("git push")`},

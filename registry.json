@@ -6,9 +6,9 @@
       "job": "write the code and tests for a plan, one green slice at a time",
       "load": "auto",
       "source": {
-        "repo": "vsowrirajan_microsoft/relay",
+        "repo": "ronaknnathani/relay",
         "path": "skills/implement",
-        "commit": "36bd214a2fdc00de3000a303b67ebf675bb7088b",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
         "license": "MIT"
       },
       "modified": true
@@ -19,9 +19,9 @@
       "job": "cut complexity from changed code without changing behavior",
       "load": "auto",
       "source": {
-        "repo": "vsowrirajan_microsoft/relay",
+        "repo": "ronaknnathani/relay",
         "path": "skills/simplify",
-        "commit": "36bd214a2fdc00de3000a303b67ebf675bb7088b",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
         "license": "MIT"
       },
       "modified": false
@@ -32,9 +32,9 @@
       "job": "check a change against its acceptance criteria and the repo's gates",
       "load": "auto",
       "source": {
-        "repo": "vsowrirajan_microsoft/relay",
+        "repo": "ronaknnathani/relay",
         "path": "skills/validate",
-        "commit": "36bd214a2fdc00de3000a303b67ebf675bb7088b",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
         "license": "MIT"
       },
       "modified": false
@@ -45,9 +45,9 @@
       "job": "fix the CI failures and review comments the kernel hands back for an open PR",
       "load": "auto",
       "source": {
-        "repo": "vsowrirajan_microsoft/relay",
+        "repo": "ronaknnathani/relay",
         "path": "skills/pr-fix",
-        "commit": "36bd214a2fdc00de3000a303b67ebf675bb7088b",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
         "license": "MIT"
       },
       "modified": true
@@ -71,9 +71,9 @@
       "job": "turn a vague task into requirements and acceptance criteria",
       "load": "auto",
       "source": {
-        "repo": "vsowrirajan_microsoft/relay",
+        "repo": "ronaknnathani/relay",
         "path": "skills/clarify",
-        "commit": "36bd214a2fdc00de3000a303b67ebf675bb7088b",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
         "license": "MIT"
       },
       "modified": false
@@ -84,9 +84,9 @@
       "job": "turn clarified requirements into an implementation plan",
       "load": "auto",
       "source": {
-        "repo": "vsowrirajan_microsoft/relay",
+        "repo": "ronaknnathani/relay",
         "path": "skills/plan",
-        "commit": "36bd214a2fdc00de3000a303b67ebf675bb7088b",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
         "license": "MIT"
       },
       "modified": false

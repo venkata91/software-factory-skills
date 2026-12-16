@@ -18,8 +18,12 @@ import (
 // make worktrees. A local rebase is fine: conflict rounds ask for one.
 const workerPlugin = "factory-worker"
 
-// opts matches a command's global options, like git -C dir or gh --repo o/r.
-const opts = `(?:\s+(?:-C|-c|-R|--repo|--git-dir|--work-tree)\s+\S+|\s+--?[\w-]+(?:=\S+)?)*`
+// opts matches a command's global options, like git -C dir or gh --repo o/r,
+// with plain or quoted values.
+const (
+	optVal = `(?:"[^"]*"|'[^']*'|\S+)`
+	opts   = `(?:\s+(?:-C|-c|-R|--repo|--git-dir|--work-tree)\s+` + optVal + `|\s+--?[\w-]+(?:=` + optVal + `)?)*`
+)
 
 var (
 	deliveryRe = regexp.MustCompile(`\bgit` + opts + `\s+(?:push|worktree)\b|\bgh` + opts + `\s+(?:pr|api|repo)\b`)
@@ -198,9 +202,16 @@ func checkDelivery(root string) []error {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, p)
-		for n, line := range strings.Split(string(body), "\n") {
-			if m := deliveryRe.FindString(line); m != "" {
-				errs = append(errs, fmt.Errorf("%s:%d: worker skills must not deliver (%q)", filepath.ToSlash(rel), n+1, m))
+		lines := strings.Split(string(body), "\n")
+		for n := 0; n < len(lines); n++ {
+			// A shell line ending in a backslash continues on the next one.
+			start, cmd := n, strings.TrimRight(lines[n], "\r")
+			for strings.HasSuffix(cmd, `\`) && n+1 < len(lines) {
+				n++
+				cmd = strings.TrimSuffix(cmd, `\`) + " " + strings.TrimRight(lines[n], "\r")
+			}
+			if m := deliveryRe.FindString(cmd); m != "" {
+				errs = append(errs, fmt.Errorf("%s:%d: worker skills must not deliver (%q)", filepath.ToSlash(rel), start+1, m))
 			}
 		}
 		return nil
