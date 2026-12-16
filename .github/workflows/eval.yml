@@ -2,12 +2,12 @@ name: Eval
 
 # Runs the eval tasks on the Copilot harness and uploads the result. It needs
 # the COPILOT_GITHUB_TOKEN secret, a fine-grained PAT with the Copilot
-# Requests permission. Without it (and on fork PRs, which get no secrets) the
-# job says so and skips. Claude evals run locally only, see the README.
+# Requests permission, from an account with a paid Copilot plan. Without it
+# (and on fork PRs, which get no secrets) the job says so and skips. There's no
+# nightly run until such a token exists. Claude evals run locally only, see the
+# README.
 
 on:
-  schedule:
-    - cron: "17 4 * * *"
   workflow_dispatch:
     inputs:
       only:
