@@ -1,0 +1,275 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/venkata91/software-factory-skills/tools/internal/result"
+)
+
+// fakeAK records each call as "AK_HOME<TAB>args" in $FAKE_AK_LOG. The lane
+// it plays is named by submit's -title: "asks" asks a question until it is
+// answered, "slow" never ends, "blocked" parks blocked, and the rest finish.
+const fakeAK = `#!/bin/sh
+printf '%s\t%s\n' "$AK_HOME" "$*" >> "$FAKE_AK_LOG"
+title=$(cat "$AK_HOME/title" 2>/dev/null)
+case "$1" in
+supervise)
+	echo "ak: supervising $AK_HOME (tmux -L x), up to 2 live lanes" >&2
+	trap 'exit 0' TERM INT
+	while :; do sleep 0.05; done ;;
+skills) echo "skills: pinned $4" ;;
+submit)
+	prev=""
+	for a in "$@"; do [ "$prev" = "-title" ] && title=$a; prev=$a; done
+	echo "$title" > "$AK_HOME/title"
+	echo "lane-$title"
+	echo "accepted" ;;
+status)
+	state=done q='[]' why=''
+	case "$title" in
+	slow) state=running ;;
+	blocked) state=parked why=blocked ;;
+	asks) [ -f "$AK_HOME/answered" ] || { state=parked why=decision q='[{"ID":7,"Question":"which one?","Status":"open"}]'; } ;;
+	esac
+	printf '[{"ID":"rev-1","Pack":"review","State":"done","Questions":null},{"ID":"lane-%s","Pack":"dev","State":"%s","ParkedReason":"%s","Questions":%s}]\n' "$title" "$state" "$why" "$q" ;;
+answer) touch "$AK_HOME/answered"; echo answered ;;
+cancel) echo cancelled ;;
+scorecard)
+	case "$title" in
+	asks) echo '{"since":0,"rows":[{"skills":"eval@abc","lanes":1,"checked":1,"first_pass":0,"rulings":1}],
+		"failures":[{"lane":"lane-asks","first_check":"fail","blocking":["a.go: wrong"],"questions":["which one?"]}]}' ;;
+	slow|blocked) echo '{"since":0,"rows":[{"skills":"eval@abc","lanes":1,"checked":0,"first_pass":0,"rulings":0}]}' ;;
+	*) echo '{"since":0,"rows":[{"skills":"eval@abc","lanes":1,"checked":1,"first_pass":1,"rulings":0}]}' ;;
+	esac ;;
+*) echo "fake ak: unexpected $*" >&2; exit 1 ;;
+esac
+`
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t",
+		"GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// packRepo is a committed skills repo with one worker skill, a fixture
+// bundle and a task per title.
+func packRepo(t *testing.T, titles ...string) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "pack")
+	fx := filepath.Join(t.TempDir(), "fx")
+	write(t, filepath.Join(fx, "README"), "fixture\n")
+	git(t, fx, "init", "-q", "-b", "main")
+	git(t, fx, "add", "-A")
+	git(t, fx, "commit", "-qm", "fixture")
+	write(t, filepath.Join(root, "plugins", "factory-worker", "skills", "implement", "SKILL.md"), "---\nname: implement\ndescription: d\n---\n")
+	write(t, filepath.Join(root, ".gitignore"), "evals/.work/\n")
+	os.MkdirAll(filepath.Join(root, "evals", "fixtures"), 0o755)
+	git(t, fx, "bundle", "create", filepath.Join(root, "evals", "fixtures", "fx.bundle"), "--all")
+	for _, id := range titles {
+		write(t, filepath.Join(root, "evals", "tasks", id, "task.json"), `{"id":"`+id+`","lang":"go","kind":"feature",
+			"fixture":"evals/fixtures/fx.bundle","base":"main","task":"do `+id+`","checks":["go test ./...","go vet ./..."],
+			"review":true,"timeout_min":1}`)
+	}
+	git(t, root, "init", "-q", "-b", "main")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "pack")
+	return root
+}
+
+func fakePath(t *testing.T) (log string) {
+	t.Helper()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "ak"), fakeAK)
+	log = filepath.Join(t.TempDir(), "ak.log")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_AK_LOG", log)
+	t.Setenv("AK_HOME", "/must/not/be/used")
+	t.Setenv("AK_TOKEN", "worker-token")
+	return log
+}
+
+type call struct{ home, args string }
+
+func calls(t *testing.T, log string) []call {
+	t.Helper()
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []call
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		h, a, _ := strings.Cut(l, "\t")
+		out = append(out, call{h, a})
+	}
+	return out
+}
+
+func testConfig(root string) Config {
+	return Config{Pack: root, Harnesses: []string{"copilot"}, AK: "ak", Work: filepath.Join(root, "evals", ".work"),
+		Parallel: 1, Poll: 20 * time.Millisecond, Minute: 400 * time.Millisecond, Label: "test"}
+}
+
+func TestRunIssuesTheSequenceAndWritesTheResult(t *testing.T) {
+	log := fakePath(t)
+	root := packRepo(t, "asks", "quick", "slow")
+	cfg := testConfig(root)
+	res, err := Run(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := git(t, root, "rev-parse", "HEAD")
+	tag := "eval-" + head[:12]
+
+	byHome := map[string][]string{}
+	var homes []string
+	for _, c := range calls(t, log) {
+		if !strings.HasPrefix(c.home, cfg.Work) {
+			t.Fatalf("ak ran with AK_HOME %q, outside the work dir %s", c.home, cfg.Work)
+		}
+		if byHome[c.home] == nil {
+			homes = append(homes, c.home)
+		}
+		byHome[c.home] = append(byHome[c.home], c.args)
+	}
+	if len(homes) != 3 {
+		t.Fatalf("want a home per task, got %d: %v", len(homes), homes)
+	}
+	for _, h := range homes {
+		args := byHome[h]
+		title := ""
+		for _, a := range args {
+			if strings.HasPrefix(a, "submit ") {
+				f := strings.Fields(a)
+				title = f[len(f)-3]
+			}
+		}
+		repo := filepath.Join(filepath.Dir(h), "repo")
+		want := []string{
+			"skills pin -repo " + filepath.Join(filepath.Dir(filepath.Dir(h)), "pack") + " " + tag,
+			"supervise -max-live 2",
+			"submit -repo " + repo + " -base main -deliver local -harness copilot -review -check go test ./... -check go vet ./... -title " + title + " do " + title,
+		}
+		if len(args) < len(want) || !reflect.DeepEqual(args[:len(want)], want) {
+			t.Fatalf("%s: calls start\n%q\nwant\n%q", title, args, want)
+		}
+		rest := strings.Join(args[len(want):], "\n")
+		answers := strings.Count(rest, "answer lane-asks Decide yourself and record a ruling.")
+		if (title == "asks") != (answers == 1) {
+			t.Errorf("%s: %d answers:\n%s", title, answers, rest)
+		}
+		if (title == "slow") != strings.Contains(rest, "cancel lane-slow") {
+			t.Errorf("%s: cancel calls:\n%s", title, rest)
+		}
+		if !strings.HasSuffix(rest, "scorecard -json -failures") || strings.Contains(rest, "merge") {
+			t.Errorf("%s: calls after submit:\n%s", title, rest)
+		}
+		if _, err := os.Stat(filepath.Dir(h)); !os.IsNotExist(err) {
+			t.Errorf("%s: the task dir is still there", title)
+		}
+	}
+
+	got, err := result.Load(filepath.Join(root, "evals", "results", "test.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := git(t, root, "rev-parse", "HEAD:plugins/factory-worker")
+	s := got.Harness["copilot"]
+	if got.Version != "test" || got.Commit != head || got.Pack != pack || !reflect.DeepEqual(got.Tasks, []string{"asks", "quick", "slow"}) ||
+		s == nil || len(got.Harness) != 1 {
+		t.Fatalf("result %+v", got)
+	}
+	if s.Tasks != 3 || s.Lanes != 3 || s.Checked != 2 || s.FirstPasses != 1 || s.Blocking != 1 || s.Questions != 1 || s.Rulings != 1 ||
+		!reflect.DeepEqual(s.Failed, []string{"slow"}) || *s.FirstPass != 0.5 || *s.BlockingPerLane != 1.0/3 || *s.QuestionsPerLane != 1.0/3 {
+		t.Fatalf("copilot score %+v", s)
+	}
+	if res.Harness["copilot"].Lanes != 3 {
+		t.Fatalf("returned %+v", res.Harness["copilot"])
+	}
+}
+
+func TestRunBothHarnessesAndBlockedLane(t *testing.T) {
+	log := fakePath(t)
+	root := packRepo(t, "blocked")
+	cfg := testConfig(root)
+	cfg.Harnesses = []string{"copilot", "claude"}
+	cfg.Parallel = 2
+	res, err := Run(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"copilot", "claude"} {
+		if s := res.Harness[h]; s == nil || !reflect.DeepEqual(s.Failed, []string{"blocked"}) {
+			t.Fatalf("%s: %+v", h, s)
+		}
+	}
+	var harnesses []string
+	for _, c := range calls(t, log) {
+		if strings.HasPrefix(c.args, "submit ") {
+			f := strings.Fields(c.args)
+			for i := range f {
+				if f[i] == "-harness" {
+					harnesses = append(harnesses, f[i+1])
+				}
+			}
+		}
+		if strings.HasPrefix(c.args, "cancel ") {
+			t.Errorf("a blocked lane ends at once, with no cancel: %s", c.args)
+		}
+	}
+	if len(harnesses) != 2 || !strings.Contains(strings.Join(harnesses, " "), "claude-code") {
+		t.Fatalf("harnesses %v", harnesses)
+	}
+}
+
+func TestRunRefusesUncommittedSkills(t *testing.T) {
+	fakePath(t)
+	root := packRepo(t, "quick")
+	write(t, filepath.Join(root, "plugins", "factory-worker", "skills", "implement", "SKILL.md"), "changed\n")
+	if _, err := Run(testConfig(root)); err == nil || !strings.Contains(err.Error(), "commit") {
+		t.Fatalf("want a refusal to run uncommitted skills, got %v", err)
+	}
+}
+
+func TestRunKeepsOtherHarnessInResult(t *testing.T) {
+	fakePath(t)
+	root := packRepo(t, "quick")
+	cfg := testConfig(root)
+	cfg.Harnesses = []string{"claude"}
+	if _, err := Run(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Harnesses = []string{"copilot"}
+	if _, err := Run(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := result.Load(filepath.Join(root, "evals", "results", "test.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Harness["claude"] == nil || got.Harness["copilot"] == nil {
+		t.Fatalf("want both harnesses kept, got %+v", got.Harness)
+	}
+}
