@@ -4,8 +4,8 @@ name: Eval
 # the COPILOT_GITHUB_TOKEN secret, a fine-grained PAT with the Copilot
 # Requests permission, from an account with a paid Copilot plan. Without it
 # (and on fork PRs, which get no secrets) the job says so and skips. There's no
-# nightly run until such a token exists. Claude evals run locally only, see the
-# README.
+# nightly run until such a token exists. Claude evals run locally only, see
+# evals/README.md.
 
 on:
   workflow_dispatch:
