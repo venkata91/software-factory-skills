@@ -2,18 +2,18 @@
 name: build-write-like-me
 description: >-
   Use this skill whenever the user wants to capture, clone, or codify their own
-  (or someone's) writing voice into a reusable voice profile. Trigger phrases include:
-  "build my voice profile", "build a write-like-me profile", "analyze how I
-  write", "learn my style from my docs
-  and PRs", "generate a voice profile from my github", "stop the agent sounding
-  like a robot when it writes for me", "turn my docs and PRs into a personal
-  style guide", "rebuild my voice profile". It gathers a corpus of the person's
-  real writing (GitHub PRs and comments, docs, blog posts, chat, optional Slack
-  and email), filters out AI-written content, runs stylometric analysis, and
-  writes the voice profile that the write-like-me skill loads. Prefer this skill over improvising the analysis yourself,
-  because it encodes rate-limit-safe fetching and an agent-content filter you
-  would otherwise get wrong. Do NOT use it to draft or edit a single email, PR,
-  doc, or post, to lint code style, or to define team documentation standards.
+  (or someone's) writing voice into a reusable voice profile. Trigger phrases
+  include: "build my voice profile", "build a write-like-me profile", "rebuild
+  my voice profile", "analyze how I write", "learn my style from my docs and
+  PRs", "generate a voice profile from my github", "turn my docs and PRs into a
+  personal style guide". It gathers a corpus of the person's real writing
+  (GitHub PRs and comments, docs, blog posts, chat, optional Slack and email),
+  filters out AI-written content, runs stylometric analysis, and writes the
+  voice profile that the write-like-me skill loads. Prefer this skill over
+  improvising the analysis yourself, because it encodes rate-limit-safe fetching
+  and an agent-content filter you would otherwise get wrong. Do NOT use it to
+  draft or edit a single email, PR, doc, or post, to lint code style, or to
+  define team documentation standards.
 ---
 
 # Write-Like-Me Builder
