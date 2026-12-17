@@ -1,0 +1,33 @@
+# Releasing
+
+A tag is how a skill change reaches workers. The release gate makes one, but only when no metric in HEAD's eval result got worse than the last tag's by more than one task's worth. A regression up to that much still passes:
+
+```
+go run ./tools/release -tag v0.2.0
+```
+
+## What it needs
+
+A release needs a clean worktree, a new `vX.Y.Z` tag, skillcheck passing, and a committed eval result for the pack at HEAD that ran every task in `evals/tasks` as it is now, with no infra failures.
+
+Results are matched on the git tree of `plugins/factory-worker`. So a result still counts after you commit it, or after a docs-only commit. Each result also records the git hashes of every task it ran (the `evals/tasks/<id>` tree and the fixture bundle's blob, under `defs`). Editing a task's brief, checks or fixture in place retires the results that ran the old one.
+
+## What it compares
+
+The latest tag comes from `git ls-remote --tags origin` (`-remote` picks another). The gate fails closed when it can't list them, when that tag is missing here or points somewhere else, or when a newer `v*` tag exists only here. The new tag has to come after it.
+
+The baseline is the result committed in the latest tag's own tree, for that tag's pack. A result committed later can't replace it. The gate compares the two harness by harness, and only for harnesses both ran. It refuses when no harness ran in both. The two runs must have the same tasks with the same hashes.
+
+It refuses when any metric got worse by more than one task's worth: 1/checked lanes for first pass, 1/lanes for blocking findings and questions per lane (each over the smaller of the two runs), and 1 for rulings and failed tasks. A change of exactly that much passes. Blocking findings aren't compared when only one of the runs had review on. Otherwise it tags HEAD with the comparison in the tag message and pushes the tag. `-push=false` tags without pushing.
+
+A tag that predates the evals (v0.0.1 does) has no results in its tree, and the gate refuses unless you pass `-no-baseline`. Past that, when HEAD's pack is the tag's pack, the worker skills didn't change and there's nothing to compare. Otherwise the gate also refuses without `-no-baseline` when the tasks changed since the tag (one added, removed or edited) or the tag's tree has no complete result for its pack. `-no-baseline` skips the comparison but none of the checks before it.
+
+## Using a CI result
+
+The result can come from a local run or from the [eval workflow](../evals/README.md#in-ci). To use the workflow's, download its artifact into `evals/results/` and commit it:
+
+```
+gh run download <run-id> -R venkata91/software-factory-skills -n eval-result -D evals/results
+```
+
+`gh run list -R venkata91/software-factory-skills -w eval.yml` finds the run. Check its `pack` matches `git rev-parse HEAD:plugins/factory-worker` before you commit it.

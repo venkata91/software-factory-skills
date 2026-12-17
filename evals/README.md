@@ -11,6 +11,37 @@ Each task under `tasks/<id>/task.json` is a small change a worker makes on a fix
 - The ambiguous task leaves a real choice open, and should end with a ruling instead of a question.
 - `go test ./tools/eval/ -run Fixtures` clones every fixture, runs its checks and validates each `task.json`.
 
+## Running
+
+Run the evals on your machine and commit the result:
+
+```
+AK_ALLOW_UNVERIFIED=1 go run ./tools/eval -pack . -harness copilot -parallel 4
+AK_ALLOW_UNVERIFIED=1 AK_CLAUDE=maigent-claude go run ./tools/eval -pack . -harness claude
+```
+
+It needs `ak`, tmux and a logged-in Copilot CLI or Claude Code. `AK_ALLOW_UNVERIFIED=1` is there for a harness version agent-kernel hasn't verified.
+
+The pack that runs is the committed HEAD of `-pack`, so commit your skill changes first. The runner refuses uncommitted changes under `plugins/`, `evals/tasks` or `evals/fixtures`. Each task gets a throwaway kernel home under `evals/.work/`, with the pack pinned and a supervisor of its own. It runs as a `local` lane, with review on when the task's `review` says so, and every question gets "Decide yourself and record a ruling." The runner never touches `~/.agent-kernel`. A task that runs past its `timeout_min` is cancelled and listed in `failed`, and the run goes on.
+
+agent-kernel runs every review lane on Claude Code, whatever harness the task ran on. So a Copilot eval with review on needs a working `claude` too. Without one, pass `-no-review`. The result then says `"no_review": true`, and the release gate doesn't compare its blocking findings with a reviewed run's.
+
+`-no-review` alone isn't enough on a machine with no Claude at all. `ak supervise` still resolves `AK_CLAUDE` (default `claude`) when it starts, even when every lane is Copilot. Point it at a binary that does nothing, as the eval workflow does:
+
+```
+AK_ALLOW_UNVERIFIED=1 AK_CLAUDE=/usr/bin/true go run ./tools/eval -pack . -harness copilot -no-review
+```
+
+`-keep` keeps each task's home and checkout, to look at with `AK_HOME=<home> ak show <lane>`. The homes are under `evals/.work/run-*/<harness>-<task>/home`. A kept home has a copy of your Copilot login in `worker-home/copilot/config.json`, so delete it when you're done.
+
+## In CI
+
+[`eval.yml`](../.github/workflows/eval.yml) runs the Copilot eval when you start it by hand, and on a PR with the `eval` label (when the label is added and on each push after). It installs the Copilot CLI version agent-kernel verified, builds `ak` at the agent-kernel commit in `AK_REF`, and uploads the result as the `eval-result` artifact. CI has no Claude login, so it runs with `-no-review` and `AK_CLAUDE=/usr/bin/true`. Claude evals run locally only.
+
+It needs a repo secret, `COPILOT_GITHUB_TOKEN`. That's a fine-grained PAT with the Copilot Requests permission, owned by an account with a paid Copilot plan. Copilot rejects a PAT from a Copilot Free account, and Free's monthly quota wouldn't cover a full run anyway. Without the secret the job prints a notice and skips. PRs from forks never get secrets, so they skip too. Until there's a paid token, run the Copilot eval locally and commit the result.
+
+Before the eval, the job sends Copilot one prompt, so a token it rejects fails in seconds. After the eval it prints each task's kernel logs. A hand-started run takes `only` (task ids to run) and `peek` (print the worker screens as it goes). [Releasing](../docs/releasing.md#using-a-ci-result) says how to commit a CI result.
+
 ## Fixtures
 
 There are two fixture repos, kept as git bundles so they stay small:
@@ -30,4 +61,10 @@ Clone into a dir git ignores, such as `evals/.work/`.
 
 ## Results
 
-`results/<label>.json` holds one run's numbers per harness. It's keyed by `pack`, the git tree of `plugins/factory-worker` it ran, so a commit that only adds results or docs still matches it. The release gate in `tools/release` reads these files.
+`results/<label>.json` holds one run's numbers per harness. `<label>` is the commit's first 12 characters unless you pass `-label`. A run on the other harness that writes the same file, for the same pack and the same tasks, adds to it instead of replacing it. It's keyed by `pack`, the git tree of `plugins/factory-worker` it ran, so a commit that only adds results or docs still matches it. The release gate in `tools/release` reads these files.
+
+The numbers come from `ak scorecard -json -failures` in each task's home: first pass (of the lanes whose checks ran, the share that passed the first time), blocking review findings per lane, questions per lane, rulings, and the tasks that failed.
+
+`-only` runs some of the tasks. Its result says `"partial": true` and goes to `.work/<label>-partial.json` (or `-out`), never over a complete result. No release counts it.
+
+A task fails on infrastructure when the eval couldn't give the worker a fair run: the fixture clone or `ak skills pin` failed, the supervisor didn't start, `ak submit` refused, `ak status` never showed the lane, or `ak scorecard` failed. Those tasks are listed under `infra` instead of `failed`, and no release counts the result, not even with `-no-baseline`. On a full run the eval then exits nonzero and writes its result to `.work/<label>-infra.json` (or `-out`). A partial run with infra failures still exits 0 and writes to its partial file, like any other partial run.
