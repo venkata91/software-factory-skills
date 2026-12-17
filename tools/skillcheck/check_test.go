@@ -208,6 +208,34 @@ func TestSkillMirrors(t *testing.T) {
 	}
 }
 
+func TestVoiceRulesRouting(t *testing.T) {
+	for _, plugin := range []string{"factory-worker", "factory-reviewer", "factory-captain"} {
+		for _, path := range []string{"~/write-like-me.md", "$HOME/write-like-me.md", "${HOME}/write-like-me.md"} {
+			t.Run(plugin+"/"+path, func(t *testing.T) {
+				files := goodTree()
+				skill := map[string]string{"factory-worker": "implement", "factory-reviewer": "review", "factory-captain": "grill-me"}[plugin]
+				files["plugins/"+plugin+"/skills/"+skill+"/rules.md"] = "Read `" + path + "` before writing.\n"
+				errs := Check(writeTree(t, files))
+				for _, err := range errs {
+					if strings.Contains(err.Error(), "invoke write-like-me instead") {
+						return
+					}
+				}
+				t.Fatalf("want direct voice-file reference rejected, got %v", errs)
+			})
+		}
+	}
+	t.Run("voice skill owns rules lookup", func(t *testing.T) {
+		files := goodTree()
+		files["registry.json"] = strings.Replace(goodRegistry, `"skills":[`, `"skills":[
+ {"name":"write-like-me","plugin":"factory-reviewer","job":"write in the user's voice","load":"auto","source":null,"modified":false},`, 1)
+		files["plugins/factory-reviewer/skills/write-like-me/SKILL.md"] = "---\nname: write-like-me\ndescription: d\n---\nRead ~/write-like-me.md.\n"
+		if errs := Check(writeTree(t, files)); len(errs) != 0 {
+			t.Fatalf("want voice skill allowed to load rules, got %v", errs)
+		}
+	})
+}
+
 func TestRepoPasses(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(file), "..", "..")

@@ -26,8 +26,9 @@ const (
 )
 
 var (
-	deliveryRe = regexp.MustCompile(`\bgit` + opts + `\s+(?:push|worktree)\b|\bgh` + opts + `\s+(?:pr|api|repo)\b`)
-	shaRe      = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	deliveryRe   = regexp.MustCompile(`\bgit` + opts + `\s+(?:push|worktree)\b|\bgh` + opts + `\s+(?:pr|api|repo)\b`)
+	shaRe        = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	voiceRulesRe = regexp.MustCompile(`(?:~/|\$HOME/|\$\{HOME\}/)write-like-me\.md\b`)
 )
 
 type registry struct {
@@ -152,6 +153,47 @@ func Check(root string) []error {
 
 	for _, plugin := range lanePlugins {
 		errs = append(errs, checkDelivery(root, plugin)...)
+	}
+	errs = append(errs, checkVoiceRules(root)...)
+	return errs
+}
+
+func checkVoiceRules(root string) []error {
+	var errs []error
+	base := filepath.Join(root, "plugins")
+	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			errs = append(errs, err)
+			return nil
+		}
+		rel, err := filepath.Rel(base, path)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) < 3 || parts[1] != "skills" {
+			return nil
+		}
+		if d.IsDir() {
+			if len(parts) == 3 && parts[2] == "write-like-me" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			errs = append(errs, err)
+			return nil
+		}
+		for i, line := range strings.Split(string(body), "\n") {
+			if voiceRulesRe.MatchString(line) {
+				errs = append(errs, fmt.Errorf("plugins/%s:%d: invoke write-like-me instead of referencing its rules file directly", filepath.ToSlash(rel), i+1))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		errs = append(errs, err)
 	}
 	return errs
 }

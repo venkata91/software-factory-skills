@@ -36,13 +36,15 @@ stalls") rather than inventing a different design.
    *because* of the bug, then fix the code so it passes.
 6. **Verify the slice.** Typecheck and run the targeted test files; confirm the slice's new test passes
    and no existing test regressed. The slice isn't done until the system is green again.
-7. **Commit the green slice.** Commit a coherent, working increment (follow the repo's `commit`
-   conventions). Keep the commit to this slice — don't fold in unrelated changes.
+7. **Commit the green slice.** Invoke the `write-like-me` skill for the commit message, keeping the
+   repo's commit conventions. Commit a coherent, working increment. Keep it to this slice,
+   with no unrelated changes.
 8. **Next slice.** Repeat 4–7 until every task in the plan is done. Hold scope: implement the plan, not
    adjacent improvements you notice along the way (note them for later).
 9. **Final verification.** Run the full build and test suite once. This is implement's own green
    self-check, **not** the formal quality gate — `validate` independently runs the repo's full ordered
-   gates and owns the authoritative go/no-go. Report what was built and which verifications passed.
+   gates and owns the authoritative go/no-go. Invoke `write-like-me` for any PR description,
+   comment or reply drafted for the kernel to deliver. Report what was built and which verifications passed.
    Stop here — implementation is complete; a separate workflow handles review and the PR.
 
 ## Rulings, not stalls
