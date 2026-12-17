@@ -3,7 +3,7 @@
 These are the captain and worker skills agent-kernel's software factory runs on. They're served to agent-kernel as a pinned plugin pack, in two plugins:
 
 - [`factory-worker`](plugins/factory-worker) is what agent-kernel's dev workers load once you pin a tag, and nothing else. Review, judge and report lanes don't load it. Its skills write, test and fix code inside the lane's worktree. None of them push or touch the PR, because the kernel owns delivery.
-- [`factory-captain`](plugins/factory-captain) is for the main session that drives the kernel: requirements, plans, tickets, reviews of other people's PRs, and session notes.
+- [`factory-captain`](plugins/factory-captain) is for the main session that drives the kernel: requirements, plans, tickets, reviews of other people's PRs, session notes, and writing in your own voice.
 
 Each job has exactly one skill. [`registry.json`](registry.json) lists every skill with its job, its plugin, how it loads and where it was copied from. Each skill's own `SKILL.md` says what it does.
 
@@ -30,6 +30,8 @@ In Claude Code:
 /plugin marketplace add venkata91/software-factory-skills
 /plugin install factory-captain@software-factory-skills
 ```
+
+`write-like-me` writes in your voice from a profile at `~/.config/write-like-me/profile.md`. Until you have one it writes plain. Ask the captain to build your voice profile, and `build-write-like-me` makes it from your PRs, comments, docs and chat. The profile stays on your machine.
 
 ## Changing a skill
 
