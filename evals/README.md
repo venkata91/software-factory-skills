@@ -24,6 +24,10 @@ It needs `ak`, tmux and a logged-in Copilot CLI or Claude Code. `AK_ALLOW_UNVERI
 
 The pack that runs is the committed HEAD of `-pack`, so commit your skill changes first. The runner refuses uncommitted changes under `plugins/`, `evals/tasks` or `evals/fixtures`. Each task gets a throwaway kernel home under `evals/.work/`, with the pack pinned and a supervisor of its own. It runs as a `local` lane, with review on when the task's `review` says so, and every question gets "Decide yourself and record a ruling." The runner never touches `~/.agent-kernel`. A task that runs past its `timeout_min` is cancelled and listed in `failed`, and the run goes on.
 
+Dev lanes load `factory-worker` from that pin. Report and review lanes will load `factory-reviewer` from the same pin once the separate agent-kernel change supports it. Until then, those lanes do not load the pinned reviewer plugin. `factory-captain` is for the driving session, not a lane.
+
+`factory-reviewer` contains `oss-pr-review`, `review` and the canonical `write-like-me`. The worker and captain plugins carry identical voice-skill copies checked by skillcheck. Current eval tasks measure dev-worker behavior only. Review and voice tasks are a follow-up, so these results do not establish reviewer or voice quality.
+
 agent-kernel runs every review lane on Claude Code, whatever harness the task ran on. So a Copilot eval with review on needs a working `claude` too. Without one, pass `-no-review`. The result then says `"no_review": true`, and the release gate doesn't compare its blocking findings with a reviewed run's.
 
 `-no-review` alone isn't enough on a machine with no Claude at all. `ak supervise` still resolves `AK_CLAUDE` (default `claude`) when it starts, even when every lane is Copilot. Point it at a binary that does nothing, as the eval workflow does:
@@ -62,6 +66,8 @@ Clone into a dir git ignores, such as `evals/.work/`.
 ## Results
 
 `results/<label>.json` holds one run's numbers per harness. `<label>` is the commit's first 12 characters unless you pass `-label`. A run on the other harness that writes the same file, for the same pack and the same tasks, adds to it instead of replacing it. It's keyed by `pack`, the git tree of `plugins/factory-worker` it ran, so a commit that only adds results or docs still matches it. The release gate in `tools/release` reads these files.
+
+The key does not include `factory-reviewer`. A reviewer-only edit can reuse the same result key, so do not treat the current release gate as a reviewer eval.
 
 The numbers come from `ak scorecard -json -failures` in each task's home: first pass (of the lanes whose checks ran, the share that passed the first time), blocking review findings per lane, questions per lane, rulings, and the tasks that failed.
 
