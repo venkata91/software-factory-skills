@@ -3,8 +3,8 @@ name: build-write-like-me
 description: >-
   Use this skill whenever the user wants to capture, clone, or codify their own
   (or someone's) writing voice into a reusable voice profile. Trigger phrases include:
-  "build a write-like-me skill", "build a sound-like-me skill", "analyze how I
-  write", "make agents write or draft in my voice", "learn my style from my docs
+  "build my voice profile", "build a write-like-me profile", "analyze how I
+  write", "learn my style from my docs
   and PRs", "generate a voice profile from my github", "stop the agent sounding
   like a robot when it writes for me", "turn my docs and PRs into a personal
   style guide", "rebuild my voice profile". It gathers a corpus of the person's
@@ -33,7 +33,7 @@ something the person actually wrote. Quote them verbatim wherever you can.
 
 1. **Collect sources** from the invoker (interactive prompt).
 2. **Set up the workspace** (the profile dir with a `source/` subdir for raw data).
-3. **Gather raw data** into `source/`: {{subagent:large_context}} for delegated source workers where available, and use bundled scripts.
+3. **Gather raw data** into `source/`: Start a subagent (a large-context model if available) for delegated source workers where available, and use bundled scripts.
 4. **Analyze** the data: run stylometrics, filter out content the person didn't
    actually write, and extract verbatim voice samples per register.
 5. **Synthesize** the personalized `profile.md`.
@@ -122,7 +122,7 @@ writing the new one.
 ## Step 3: Gather raw data
 
 For each chosen source, fetch the raw data into `source/`. For large fetches:
-{{subagent:large_context}} with one worker per source (or per batch) so raw data
+Start a subagent (a large-context model if available) with one worker per source (or per batch) so raw data
 does not fill your context. Use the bundled scripts for the fiddly parts.
 
 - **GitHub** — `scripts/fetch_github.py` handles authoring + commenting,
@@ -133,13 +133,13 @@ does not fill your context. Use the bundled scripts for the fiddly parts.
   aggressively and the script encodes the safe pattern.
 - **Google Docs** — only if a Docs-reading tool/skill exists (capability check in
   Step 1; commonly a document-reading MCP tool). If it does:
-  {{subagent:large_context}} for each batch of ~3-4 doc IDs; each worker reads via the
+  Start a subagent (a large-context model if available) for each batch of ~3-4 doc IDs; each worker reads via the
   available Docs reader (use the `full_text` field, ignore the verbose element
   map), assesses authorship, and returns distilled voice notes + verbatim quotes
   into `source/gdocs/`. If no Docs capability is available, skip and note it (or
   ask for an export/local copies).
 - **Local files** — read the markdown/text directly; for large file sets, start
-  delegated workers: {{subagent:large_context}} to summarize voice per file. Save to
+  delegated workers: Start a subagent (a large-context model if available) to summarize voice per file. Save to
   `source/notes/`. This path also handles any export the invoker drops on disk
   (mbox, Slack JSON, etc.).
 - **Session transcripts** — `scripts/extract_transcripts.py` pulls the person's
@@ -180,7 +180,7 @@ tell, templated PR bodies). The scripts tag suspected agent content; you decide
 the cutoffs and can eyeball borderline cases.
 
 **c) Read for voice.** Numbers don't capture voice. For large cleaned corpora:
-{{subagent:large_context}} to read; otherwise read inline. Pull out, per
+Start a subagent (a large-context model if available) to read; otherwise read inline. Pull out, per
 register: 4-6 verbatim sentences that best capture the voice, structural
 patterns, tone, and signature phrases. The verbatim quotes are the single most
 valuable thing in the final profile.
@@ -288,7 +288,7 @@ voice.
   and accurate mechanics matter more than any score.
 - **Delegate reading, synthesize yourself.** Reading 20 docs or 500 comments in
   your own context is wasteful and lossy. For large corpora, start reader
-  workers: {{subagent:large_context}} and have them return distilled analyses;
+  workers: Start a subagent (a large-context model if available) and have them return distilled analyses;
   you keep the conclusions, not the dumps.
 - **Be honest about gaps.** If a source was unusable or thin, say so in the
   handoff rather than papering over it with invented traits.
