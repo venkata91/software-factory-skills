@@ -163,6 +163,27 @@
         "license": "MIT"
       },
       "modified": true
+    },
+    {
+      "name": "write-like-me",
+      "plugin": "factory-captain",
+      "job": "write or check prose in the user's own voice, from their voice profile",
+      "load": "auto",
+      "source": null,
+      "modified": false
+    },
+    {
+      "name": "build-write-like-me",
+      "plugin": "factory-captain",
+      "job": "build a user's voice profile from their real writing",
+      "load": "auto",
+      "source": {
+        "repo": "ronaknnathani/relay",
+        "path": "skills/build-write-like-me",
+        "commit": "b0e9fca4e0cf24a7d46e54c0ac8ec0fca45242a7",
+        "license": "MIT"
+      },
+      "modified": true
     }
   ]
 }
