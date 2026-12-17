@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -13,10 +14,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// workerPlugin is the plugin agent-kernel loads into workers. The kernel
-// delivers, so nothing in it may push, call gh's PR, API or repo commands, or
-// make worktrees. A local rebase is fine: conflict rounds ask for one.
-const workerPlugin = "factory-worker"
+// The kernel delivers for both lane plugins. A local rebase is fine:
+// conflict rounds ask for one.
+var lanePlugins = []string{"factory-worker", "factory-reviewer"}
 
 // opts matches a command's global options, like git -C dir, gh --repo o/r or
 // gh -Ro/r. A value is any run of plain and quoted segments.
@@ -35,12 +35,13 @@ type registry struct {
 }
 
 type entry struct {
-	Name     string  `json:"name"`
-	Plugin   string  `json:"plugin"`
-	Job      string  `json:"job"`
-	Load     string  `json:"load"`
-	Source   *source `json:"source"`
-	Modified bool    `json:"modified"`
+	Name     string   `json:"name"`
+	Plugin   string   `json:"plugin"`
+	Mirrors  []string `json:"mirrors,omitempty"`
+	Job      string   `json:"job"`
+	Load     string   `json:"load"`
+	Source   *source  `json:"source"`
+	Modified bool     `json:"modified"`
 }
 
 type source struct {
@@ -127,6 +128,18 @@ func Check(root string) []error {
 			}
 		}
 		checkSkillFile(root, dir, e, bad)
+		for _, plugin := range e.Mirrors {
+			mirrorDir := filepath.ToSlash(filepath.Join("plugins", plugin, "skills", e.Name))
+			if registered[mirrorDir] {
+				bad("%s: listed twice", mirrorDir)
+			}
+			registered[mirrorDir] = true
+			if !plugins[plugin] {
+				bad("%s: mirror plugin %q is not in marketplace.json", e.Name, plugin)
+			}
+			checkSkillFile(root, mirrorDir, e, bad)
+			checkMirror(root, dir, mirrorDir, bad)
+		}
 	}
 
 	dirs, _ := filepath.Glob(filepath.Join(root, "plugins", "*", "skills", "*"))
@@ -137,8 +150,48 @@ func Check(root string) []error {
 		}
 	}
 
-	errs = append(errs, checkDelivery(root)...)
+	for _, plugin := range lanePlugins {
+		errs = append(errs, checkDelivery(root, plugin)...)
+	}
 	return errs
+}
+
+func checkMirror(root, canonical, mirror string, bad func(string, ...any)) {
+	files := map[string][]byte{}
+	for i, dir := range []string{canonical, mirror} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(filepath.Join(root, dir), path)
+			if err != nil {
+				return err
+			}
+			body, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if i == 0 {
+				files[rel] = body
+			} else {
+				want, ok := files[rel]
+				if !ok || !bytes.Equal(body, want) {
+					bad("%s/%s differs from canonical %s", mirror, filepath.ToSlash(rel), canonical)
+				}
+				delete(files, rel)
+			}
+			return nil
+		})
+		if err != nil {
+			bad("%s: %v", dir, err)
+		}
+	}
+	for rel := range files {
+		bad("%s/%s is missing from mirror of %s", mirror, filepath.ToSlash(rel), canonical)
+	}
 }
 
 func checkSkillFile(root, dir string, e entry, bad func(string, ...any)) {
@@ -185,9 +238,9 @@ func frontmatter(body string) (skillMeta, error) {
 	return m, fmt.Errorf("frontmatter has no closing ---")
 }
 
-func checkDelivery(root string) []error {
+func checkDelivery(root, plugin string) []error {
 	var errs []error
-	base := filepath.Join(root, "plugins", workerPlugin)
+	base := filepath.Join(root, "plugins", plugin)
 	walkErr := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			errs = append(errs, err)
@@ -211,7 +264,7 @@ func checkDelivery(root string) []error {
 				cmd = strings.TrimSuffix(cmd, `\`) + " " + strings.TrimRight(lines[n], "\r")
 			}
 			if m := deliveryRe.FindString(cmd); m != "" {
-				errs = append(errs, fmt.Errorf("%s:%d: worker skills must not deliver (%q)", filepath.ToSlash(rel), start+1, m))
+				errs = append(errs, fmt.Errorf("%s:%d: %s skills must not deliver (%q)", filepath.ToSlash(rel), start+1, strings.TrimPrefix(plugin, "factory-"), m))
 			}
 		}
 		return nil

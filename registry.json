@@ -93,11 +93,24 @@
     },
     {
       "name": "oss-pr-review",
-      "plugin": "factory-captain",
+      "plugin": "factory-reviewer",
       "job": "review someone else's open source PR as drafts for the user to post",
       "load": "auto",
       "source": null,
       "modified": false
+    },
+    {
+      "name": "review",
+      "plugin": "factory-reviewer",
+      "job": "review a local code change for the author and report findings without posting",
+      "load": "auto",
+      "source": {
+        "repo": "ronaknnathani/relay",
+        "path": "skills/review",
+        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
+        "license": "MIT"
+      },
+      "modified": true
     },
     {
       "name": "grill-me",
@@ -166,7 +179,8 @@
     },
     {
       "name": "write-like-me",
-      "plugin": "factory-captain",
+      "plugin": "factory-reviewer",
+      "mirrors": ["factory-worker", "factory-captain"],
       "job": "write or check prose in the user's own voice, from their voice profile",
       "load": "auto",
       "source": null,

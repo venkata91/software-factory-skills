@@ -123,8 +123,8 @@ source in `report.md`, because the worktree is discarded.
 - each inline comment with path, line, side, and body
 - a short review body only for approach-level points or a clean approval
 
-Check that every anchor falls inside a diff hunk at `HEAD_SHA`. Write with `~/write-like-me.md`, in its PR-review
-register for someone else's code: plain casual voice, no em dashes or semicolons, short. Don't say
+Check that every anchor falls inside a diff hunk at `HEAD_SHA`. Invoke the `write-like-me` skill in its
+PR-review register for someone else's code. Keep the drafts short. Don't say
 whether another reviewer's comments are addressed.
 
 `$OUT/report.md` holds the evidence: the summary and your overall take, the findings table with

@@ -10,12 +10,17 @@
     {
       "name": "factory-worker",
       "source": "./plugins/factory-worker",
-      "description": "Skills for agent-kernel workers: implement, simplify, validate, pr-fix, diagnosing-bugs."
+      "description": "Skills for dev lanes: implement, simplify, validate, pr-fix, diagnosing-bugs, write-like-me."
+    },
+    {
+      "name": "factory-reviewer",
+      "source": "./plugins/factory-reviewer",
+      "description": "Skills for report and review lanes: oss-pr-review, review, write-like-me."
     },
     {
       "name": "factory-captain",
       "source": "./plugins/factory-captain",
-      "description": "Skills for the captain session: clarify, plan, PR review, ticketing and memory."
+      "description": "Skills for the captain session: clarify, plan, ticketing, writing and memory. Install factory-reviewer alongside it for PR reviews."
     }
   ]
 }
