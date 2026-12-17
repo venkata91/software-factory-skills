@@ -93,8 +93,8 @@ one allowed exception is the rule line that names the forbidden character, e.g.
 rules and fix violations:
 
 ```bash
-grep -n '—' ~/.config/write-like-me/profile.md   # only the rule reference should remain
-grep -n ';'  ~/.config/write-like-me/profile.md
+grep -n '—' "${WRITE_LIKE_ME_PROFILE:-$HOME/.config/write-like-me/profile.md}"   # only the rule reference should remain
+grep -n ';'  "${WRITE_LIKE_ME_PROFILE:-$HOME/.config/write-like-me/profile.md}"
 ```
 
 **Also verify genericization.** Synthesis subagents reliably under-genericize:

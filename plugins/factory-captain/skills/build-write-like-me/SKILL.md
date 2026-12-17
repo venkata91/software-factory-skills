@@ -96,8 +96,9 @@ See `references/source-gathering.md` for the exact how-to and gotchas per source
 ## Step 2: Set up the workspace
 
 The profile goes where `write-like-me` looks for it: `$WRITE_LIKE_ME_PROFILE`
-if the invoker set it, else `~/.config/write-like-me/profile.md`. Ask only if
-they want somewhere else. Next to it, create a `source/` subdir to hold all raw
+if the invoker set it, else `~/.config/write-like-me/profile.md`. If they want
+it somewhere else, tell them to set `WRITE_LIKE_ME_PROFILE` to that path, or
+`write-like-me` won't find it. Next to it, create a `source/` subdir to hold all raw
 gathered data:
 
 ```
@@ -255,8 +256,8 @@ guide riddled with em-dashes is self-defeating). Grep the output for its own
 mechanical rules and fix violations:
 
 ```bash
-grep -c '—' ~/.config/write-like-me/profile.md   # expect ~0 if they avoid em-dashes
-grep -c ';'  ~/.config/write-like-me/profile.md
+grep -c '—' "${WRITE_LIKE_ME_PROFILE:-$HOME/.config/write-like-me/profile.md}"   # expect ~0 if they avoid em-dashes
+grep -c ';'  "${WRITE_LIKE_ME_PROFILE:-$HOME/.config/write-like-me/profile.md}"
 ```
 
 Then tell the invoker: where the profile is, what sources fed it, what you

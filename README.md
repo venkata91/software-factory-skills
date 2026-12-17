@@ -31,7 +31,7 @@ In Claude Code:
 /plugin install factory-captain@software-factory-skills
 ```
 
-`write-like-me` writes in your voice from a profile at `~/.config/write-like-me/profile.md`. Until you have one it writes plain. Ask the captain to build your voice profile, and `build-write-like-me` makes it from your PRs, comments, docs and chat. The profile stays on your machine.
+`write-like-me` writes in your voice from a profile at `~/.config/write-like-me/profile.md`. Without one it follows your rules file, `~/write-like-me.md`, if you have it, and writes plain if you don't. Ask the captain to build your voice profile, and `build-write-like-me` makes it from your PRs, comments, docs and chat. The profile stays on your machine.
 
 ## Changing a skill
 
