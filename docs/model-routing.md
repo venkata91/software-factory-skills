@@ -1,388 +1,315 @@
-# Let skills own model routing
+# Let skills declare capability tiers
 
 Status: proposal. This change adds no routing code or config.
 
-The factory skills should own the model table. The software factory app should
-resolve it before asking agent-kernel to start a session. The kernel never reads
-the table. Workers stay task-agnostic, so we don't need separate pools for
+Factory skills should declare the capability each task needs. agent-kernel
+should resolve that requirement against its model catalog and lease capacity
+for the run. Workers stay task-agnostic. We don't need separate pools for
 implementers, designers or reviewers.
 
-A worker gets a task and the skills needed to do it. The task determines the
-model choice, rather than a permanent worker identity. Within a review, each
-reviewer can have its own model and reasoning effort.
+Skills and role prompts never name a concrete model. They name a tier and
+optional constraints. The kernel catalog owns model IDs, supported execution
+CLIs and reasoning effort.
 
-## Put the table in one file
+## Shared design boundary
 
-Use a root-level `models.json` in software-factory-skills. Ship it with the
-same pinned release as the plugins.
+This doc covers the skills side. The companion design is the source of tier
+definitions, their ordering and concrete model choices:
+
+https://github.com/venkatsowrirajan/agent-kernel/blob/main/docs/design/model-catalog.md
+
+That catalog doc is being written separately. Tier names below are examples
+for the shared contract, not a second catalog.
+
+| Owner | Responsibility |
+|---|---|
+| Factory skills | Declare each role's tier and constraints. Use the resolved choice when spawning a child. |
+| Software factory app | Select the run's role, read its requirement and bind task context such as the implementing run. |
+| Kernel catalog and lease service | Resolve a tier to an eligible model and effort. Reserve capacity, enforce the lane budget and record usage. |
+| Execution adapter | Launch the supplied choice or explicitly refuse unsupported settings. |
+
+The kernel doesn't read the skills table or learn what an implementer does.
+The app passes a requirement to a generic catalog service. Changing which
+model meets a tier doesn't require a skill edit.
+
+## Put role requirements in one file
+
+Use a root-level `roles.json` in software-factory-skills. Ship it with the same
+pinned release as the plugins.
 
 | Location | What works | What we'd pay for |
 |---|---|---|
-| Each skill's frontmatter | The choice sits beside the instructions. | Skill frontmatter isn't a portable routing API. Review needs separate choices for its agent prompts. Comparing the whole policy requires opening many files. |
-| Each `registry.json` entry | We already have skill names and owners there. | The registry would mix job ownership and source records with runtime policy. Reviewer agents would need another nested structure. |
-| One `models.json` | Skills and the factory app can read the same table. Users can compare routes in one place. | We need a schema, a resolver and a way to include the file in plugin installs. |
+| Skill frontmatter | The requirement sits beside the instructions. | Review has several agent prompts with different requirements. We would need to gather policy from many files. |
+| `registry.json` | Skill names and owners already live there. | Job ownership and provenance would mix with execution requirements. Reviewer roles would need another nested structure. |
+| Separate `roles.json` | The app and skills read one role-to-tier table. | We need schema checks and a way to include the file in standalone plugin installs. |
 
 Recommend the separate file. Keep `registry.json` as the owner of skill names,
-jobs and provenance. Don't copy model values into frontmatter or agent prompts.
-Skills should refer to a route key.
+jobs and provenance. Skill instructions refer to role keys, not copied tier
+values. Don't put model IDs or ordered model fallback lists in either file.
+Those belong to the kernel catalog.
 
 Use the owning plugin's qualified skill name as the key. A reviewer key adds
-the agent filename without `.md`, such as
+its agent filename without `.md`, such as
 `factory-reviewer:review/code-reviewer`. The eight files under
 `plugins/factory-reviewer/skills/review/agents/` define those reviewer keys.
-The mirrored `write-like-me` skills resolve to the canonical reviewer key.
-
-Each route holds a non-empty, ordered list of candidates. A candidate has
-`harness`, `model` and `reasoning_effort`. The field `harness` names the
-execution CLI, such as `copilot` or `claude`. It doesn't name a model provider.
-`null` effort means use that model's default, not an assumed effort level.
+The mirrored `write-like-me` skills use the canonical reviewer key.
 
 Example fragment:
 
 ```json
 {
   "schema_version": 1,
-  "routes": {
-    "factory-worker:implement": [
-      {
-        "harness": "copilot",
-        "model": "gpt-6.1-sol",
-        "reasoning_effort": "high"
-      },
-      {
-        "harness": "copilot",
-        "model": "mai-code-2",
-        "reasoning_effort": null
+  "roles": {
+    "factory-worker:implement": {
+      "tier": "strong"
+    },
+    "factory-reviewer:review/code-reviewer": {
+      "tier": "frontier",
+      "constraints": {
+        "not_family": "implementer",
+        "long_context": true
       }
-    ],
-    "factory-reviewer:review/code-reviewer": [
-      {
-        "harness": "copilot",
-        "model": "claude-opus-5.5",
-        "reasoning_effort": "high"
-      },
-      {
-        "harness": "copilot",
-        "model": "gemini-4-carbon",
-        "reasoning_effort": "high"
-      },
-      {
-        "harness": "claude",
-        "model": "opus",
-        "reasoning_effort": null
-      },
-      {
-        "harness": "claude",
-        "model": "sonnet",
-        "reasoning_effort": null
-      }
-    ]
+    }
   }
 }
 ```
 
-### Example routes
+`not_family: implementer` refers to a named context binding. It isn't a model
+name or a family name. The app binds it to the implementing run's recorded
+model provenance. The kernel excludes that family, rather than merely choosing
+a different model ID from the same family. If several implementing runs
+contributed, the binding includes all their families.
 
-These are starting choices for an experiment, not measured quality or cost
-rankings. Model access and supported effort levels must be checked at runtime.
-The tuple format below is `(execution CLI, model ID, reasoning effort)`.
-Read candidates from left to right. `default` represents JSON `null`.
+If a requested binding is missing, ask for a decision. Don't guess the family
+or drop the constraint. `long_context` asks for the catalog's long-context
+capability. This doc doesn't define a token threshold.
 
-| Skill or role key | Ordered candidates |
-|---|---|
-| `factory-worker:implement` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)` |
-| `factory-worker:pr-fix` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)` |
-| `factory-worker:diagnosing-bugs` | `(copilot, gpt-6.3-astra, high)`, `(copilot, gpt-6.1-sol, high)` |
-| `factory-worker:simplify` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)` |
-| `factory-worker:validate` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)` |
-| `factory-captain:plan` | `(copilot, gpt-6.3-astra, high)`, `(copilot, claude-opus-5.5, high)`, `(claude, opus, default)` |
-| `factory-reviewer:review` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
-| `factory-reviewer:oss-pr-review` | `(copilot, gpt-6.3-astra, high)`, `(copilot, gpt-6.1-sol, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
-| `factory-reviewer:review/code-reviewer` | `(copilot, claude-opus-5.5, high)`, `(copilot, gemini-4-carbon, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
-| `factory-reviewer:review/silent-failure-hunter` | `(copilot, gemini-4-carbon, high)`, `(copilot, claude-opus-5.5, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
-| `factory-reviewer:review/type-design-analyzer` | `(copilot, gpt-6.3-astra, high)`, `(copilot, claude-opus-5.5, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
-| `factory-reviewer:review/pr-test-analyzer` | `(copilot, claude-opus-5.5, high)`, `(copilot, gpt-6.1-sol, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
-| `factory-reviewer:review/comment-analyzer` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
-| `factory-reviewer:review/security` | `(copilot, claude-opus-5.5, high)`, `(copilot, gemini-4-carbon, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
-| `factory-reviewer:review/git-history` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
-| `factory-reviewer:review/prior-pr-history` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
-| `factory-reviewer:oss-pr-review/simplification` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
-| `factory-reviewer:oss-pr-review/claude-code-review` | `(claude, opus, default)`, `(claude, sonnet, default)` |
+### Example role-to-tier table
 
-`oss-pr-review` would reuse the `review/code-reviewer` route for its correctness
-agent. Its read-only simplification agent needs its own route because it has a
-different output contract from the editing `simplify` skill. The Claude-only
-review step gets an explicit route too. These keys select models for existing
-work. They don't create new skill owners or require more agents.
+These are proposed requirements, not measured model rankings. A tier is the
+role's capability floor. The catalog defines which choices meet it.
 
-Other skills can keep the session model initially. They must report inherited
-selection rather than pretend to have resolved a route. Once we make a skill
-route-required, a missing entry becomes an error.
+| Role key | Tier | Constraints |
+|---|---|---|
+| `factory-worker:implement` | `strong` | None |
+| `factory-worker:pr-fix` | `strong` | None |
+| `factory-worker:diagnosing-bugs` | `frontier` | None |
+| `factory-worker:simplify` | `strong` | None |
+| `factory-worker:validate` | `strong` | None |
+| `factory-captain:clarify` | `strong` | None |
+| `factory-captain:plan` | `frontier` | `long_context` |
+| `factory-captain:grill-me` | `strong` | None |
+| `factory-captain:to-tickets` | `strong` | None |
+| `factory-captain:stow` | `fast` | None |
+| `factory-captain:diagnostic-reasoning` | `frontier` | None |
+| `factory-captain:validation-supervision` | `strong` | None |
+| `factory-captain:build-write-like-me` | `strong` | None |
+| `factory-reviewer:write-like-me` | `strong` | None |
+| `factory-reviewer:review` | `strong` | None |
+| `factory-reviewer:oss-pr-review` | `frontier` | None |
+| `factory-reviewer:review/code-reviewer` | `frontier` | `not_family: implementer`, `long_context` |
+| `factory-reviewer:review/silent-failure-hunter` | `frontier` | `not_family: implementer` |
+| `factory-reviewer:review/type-design-analyzer` | `strong` | `not_family: implementer` |
+| `factory-reviewer:review/pr-test-analyzer` | `strong` | `not_family: implementer` |
+| `factory-reviewer:review/comment-analyzer` | `fast` | `not_family: implementer` |
+| `factory-reviewer:review/security` | `frontier` | `not_family: implementer` |
+| `factory-reviewer:review/git-history` | `fast` | `not_family: implementer` |
+| `factory-reviewer:review/prior-pr-history` | `strong` | `not_family: implementer` |
+| `factory-reviewer:oss-pr-review/code-reviewer` | `frontier` | `long_context` |
+| `factory-reviewer:oss-pr-review/simplification` | `strong` | None |
+| `factory-reviewer:oss-pr-review/claude-code-review` | `frontier` | None |
 
-### User overrides and a fixed policy per run
+The OSS correctness task can reuse the local code-review prompt with its own
+requirement key. It doesn't assume we know which model, if any, implemented
+someone else's PR. A caller can add a family exclusion when it has that
+provenance. Extra task-role keys stay owned by their existing skills.
+They don't create new skill owners or require additional agents.
 
-Allow a private override at `~/.config/software-factory-skills/models.json`,
-with an explicit factory app option to choose a different file. This is a
-proposed path and option, not something supported today.
+The app takes a requirement snapshot at run start and records the pack revision
+and content hash. Children use that snapshot. Standalone plugin installs need
+the same table as a packaged resource. Generated copies must match the pinned
+root file. There must not be a separate hand-maintained table per plugin.
 
-Merge by route key. An override replaces that route's entire candidate list.
-Don't append candidates or merge individual tuple fields. That could authorize
-a fallback the user meant to remove. Reject unknown keys and empty lists.
+## Resolve and lease before fan-out
 
-The factory app resolves the pinned repo file and the override once per run.
-It gives the session a read-only resolved snapshot, plus the pack revision and
-a content hash. Sub-agents use that snapshot too. A follow-up round gets a new
-snapshot and records any policy change. An edit during a round affects the next
-round, not a reviewer already running.
+A skill can't change the model of its running session. Copilot CLI and Claude
+Code both accept a model choice for a sub-agent, so the parent can apply a
+resolved choice when it creates a child. The exact model IDs and effort fields
+come from the catalog response and execution adapter, not the skill prompt.
 
-The root file must also reach standalone plugin installs. Package the same
-repo table as an install resource, with a pack revision and checksum.
-Generated copies aren't separate sources of policy. The install mechanism is
-an implementation question below.
+`review` picks applicable roles using its existing rules. For each child:
 
-## A skill chooses children, not its own session
+1. Read the role's tier and constraints from the pinned table. Include the
+   active execution CLI and any required context bindings.
+2. Ask the kernel to resolve the requirement and acquire a model lease through
+   a worker tool. Include a stable request identity for that child attempt.
+3. Spawn only after the lease is granted. Pass the resolved model and supported
+   effort setting through the task or agent tool. Give the child the pinned
+   review scope, trusted guidance and output contract. If spawning fails,
+   release the unused lease.
+4. Associate the returned child ID with the lease. Collect its report and close
+   the lease when execution ends, including failure or cancellation.
 
-A running skill can't change the model of the session executing it.
-Writing a model name in `SKILL.md` doesn't switch anything.
-Copilot CLI and Claude Code support per-sub-agent model selection through their
-task or agent tool. Their exact fields and accepted values differ.
+This describes a proposed worker-tool contract, not an existing tool name.
+The kernel catalog design owns its concrete schema and lifecycle rules.
+A retried tool request must not allocate a second lease for the same attempt.
+Reserve only children that can start now. Don't hold an idle batch of leases
+while waiting for the rest of the batch.
 
-For `review`, the parent picks the applicable roles exactly as it does today.
-For each role it resolves a route and spawns the reviewer on that candidate's
-model. It passes the same pinned scope and trusted guidance. The parent still
-checks the evidence, assigns severity and emits the required verdict.
-Routing doesn't change those responsibilities.
+A lease covers actual execution, not just model selection. A cancellation
+request alone doesn't release capacity. Confirm execution has stopped first.
+After parent failure or session loss, the kernel reconciles abandoned leases
+with execution state before reclaiming capacity.
+If the execution integration can't associate a child with its lease, report
+that limitation rather than claim the reservation is enforced.
 
-`oss-pr-review` applies the same rule to its correctness and read-only
-simplification agents. Its extra Claude review must use a supported Claude
-execution path. A Copilot task call can't launch Claude Code just because the
-table contains a Claude candidate. Where the required path isn't available,
-report the missing review rather than claim the step ran.
+`oss-pr-review` follows the same sequence for its correctness and read-only
+simplification agents. Its Claude-specific review step also needs a lease.
+A child stays on the parent's execution CLI. A catalog choice for another CLI
+doesn't make a task call launch that CLI.
 
-Don't spawn extra agents just to exercise the table. The caller's delegation
-rules still decide whether to delegate. If a review runs inline, record that
-it used the parent model and that separate reviewer routing wasn't applied.
-If the run requires distinct reviewer models, report that requirement unmet
-instead of substituting an inline review.
+If the active CLI can't run an eligible choice, report it through the worker
+tool. Don't translate model IDs or discard effort settings. The kernel can
+consider another eligible catalog choice without changing the role's floor
+or constraints. An unsupported required review remains incomplete.
 
-### Single-agent skills
+The parent still checks evidence, assigns severity and emits the required
+verdict. Tier routing doesn't change review scope, delegation limits or
+delivery authority. Don't spawn agents just to exercise the table.
 
-Prefer launch-time selection for sustained work in one context. Use an
-orchestrator when a captain needs to delegate a bounded task without restarting
-the conversation.
+## Launching a run
 
-| Skill or task | Proposed execution |
-|---|---|
-| `implement` | Launch a dev session on its route. Keep the edit and test sequence in that session. In a captain session, delegate one agreed implementation slice with the plan and worktree limits. |
-| `pr-fix` | Launch the follow-up session on its route. Keep local fixes and commits together. Delivery stays outside the worker. |
-| `diagnosing-bugs` | Prefer its launch model for a long investigation. A captain can delegate a bounded reproduction or investigation with a concrete report contract. |
-| `plan` | In a captain session, delegate the technical design and plan draft on its route. The captain supplies settled requirements and accepts or revises the result. A dedicated planning session can use launch-time selection instead. |
-| `simplify`, `validate` | Use their launch route in a dedicated task. In a mixed session, delegate only when the work warrants it. Otherwise report the inherited parent model. |
-| `clarify`, `grill-me`, `diagnostic-reasoning`, `validation-supervision` | Keep interactive decisions and supervision in the captain session. Don't move user questions or validation ownership into a child to change models. |
-| `stow`, `to-tickets`, `write-like-me`, `build-write-like-me` | Keep the parent model initially. The profile builder's existing source workers can get separate routes later. |
+The factory app passes the run's role, tier and bound constraints to the kernel
+at launch. The role is an opaque reporting label to the kernel. It doesn't
+trigger a kernel-side lookup of factory skills.
 
-An orchestrator passes acceptance criteria and applicable skill instructions
-to the child. It doesn't assume skills or context are inherited. The child
-returns its artifact and model record. The parent owns acceptance and the
-lane's terminal report. Only one session edits the worktree at a time.
-
-A cheaper parent is still doing real work when it accepts a design or filters
-review findings. We need to measure that choice too, rather than assume only
-the children's models matter.
-
-## The factory app resolves the launch model
-
-The software factory app picks the top-level model for a lane. The user picks
-it for a captain session. A skill cannot replace either choice after launch.
-
-This follows the proposed boundary in agent-kernel's
-`docs/design/kernel-app-split.md`. Its app interface has `Launch`, which returns
-a `LaunchPlan` carrying the model. The kernel launches the supplied plan,
-refuses choices its execution adapter can't run, and records what was used.
-It doesn't resolve factory roles or read model config.
-
-The related kernel proposals are venkatsowrirajan/agent-kernel#244 for a
-per-lane model and venkatsowrirajan/agent-kernel#251 for reviewer-model rotation.
-The follow-up in agent-kernel belongs in the software factory app. It should
-consume the shared table instead of adding role-to-model choices to the kernel.
-
-| Lane work | Launch route |
+| Run's work | Requirement key |
 |---|---|
 | Dev implementation | `factory-worker:implement` |
-| Dev PR follow-up with comments, failed checks or conflicts | `factory-worker:pr-fix` |
-| Review of the author's local change | `factory-reviewer:review` |
+| PR follow-up with comments, failed checks or conflicts | `factory-worker:pr-fix` |
+| Local review | `factory-reviewer:review` |
 | Report reviewing someone else's PR | `factory-reviewer:oss-pr-review` |
-| Other report task | The skill explicitly named in its brief, or the existing launch default if no routed skill applies |
+| Other report task | The skill explicitly selected in the brief |
 
-The factory app knows the lane's work and brief. Give it a small lookup:
-resolve the skill key, load the pinned policy and user override, then select
-the first usable candidate for an allowed execution CLI. Put the resolved
-execution CLI, model and effort into the launch request passed to the kernel.
-`LaunchPlan` already carries a model in the split design. Use the existing
-execution selection path and add a generic effort field only if needed.
-Don't add a factory role or config parser to the kernel.
+The kernel resolves and leases the launch choice through the same catalog used
+by the worker tool. The launch contract carries the requirement and resulting
+lease reference. Its execution path supplies the resolved model and effort to
+the adapter. The app's `LaunchPlan` already carries a model in the proposed
+kernel-app split. Extend that generic contract as needed for tier requests and
+leases, without moving the skills table into the kernel.
 
-The app also supplies the resolved snapshot in the brief or another supported
-session input. It records the selected route and policy hash as factory
-metadata. The kernel records the actual launch choice without interpreting
-the route. A capability refusal goes back to the app, which may select the
-next permitted tuple. The kernel never chooses a fallback itself.
+The related work is venkatsowrirajan/agent-kernel#244 for a per-lane model and
+venkatsowrirajan/agent-kernel#251 for reviewer-model rotation. The catalog design
+must settle how those launch paths consume tier resolution. This repo only
+defines the skill requirements and their use.
 
-If a follow-up needs a different parent model, the app requests a fresh session
-through the launch plan and supplies the prior work in its brief. Don't assume
-resuming a session applies a new launch model. The split design already includes
-a fresh-session choice in `LaunchPlan`.
+The model is fixed for the whole run. A later skill invocation doesn't switch
+the parent model. If the run's current choice can't meet a newly required tier
+or constraint, delegate a separately leased child or request a fresh run.
+Don't claim the requirement was met by continuing inline.
 
-Keep model policy out of scheduler code. The kernel owns generic worker
-capacity and session execution. The factory app owns PR monitoring and
-delivery. A follow-up that needs code changes uses `pr-fix`. Watching CI or
-waiting for merge doesn't need a new model role. Review rounds select the
-review route again.
+| Skill or task | How it uses the requirement |
+|---|---|
+| `implement`, `pr-fix`, `diagnosing-bugs` | Prefer a launch choice for the sustained edit, test or investigation work. A captain can instead delegate a bounded task under a child lease. |
+| `plan` | A captain can lease a child for technical design and the plan draft. A dedicated planning run uses its launch lease. |
+| `review`, `oss-pr-review` | The parent uses its launch choice. Each selected reviewer gets a separate lease for its own requirement. |
+| `simplify`, `validate` | Use a dedicated run or a bounded child when the parent doesn't meet the requirement. |
+| Interactive questions, supervision and prose skills | Stay in the parent when its fixed choice meets the requirement. Don't transfer user decisions or validation ownership merely to change tiers. |
 
-For captain sessions, an explicit user model wins. Without a factory app
-integration, the table can choose children but cannot choose the captain's
-parent model.
+An orchestrator passes acceptance criteria and applicable skill instructions
+to its child. It doesn't assume context or skills are inherited. The parent
+owns acceptance and the terminal lane report. Only one session edits the
+worktree at a time.
 
-For lanes, keep any explicit per-run model override above the table and record
-it as an override. Otherwise, a route-required task must resolve successfully.
-During rollout, tasks not yet opted in keep the existing launch behavior.
+A standalone captain session needs the kernel worker-tool connection to obtain
+leases for routed children. Without it, report tier routing as unavailable.
+The user still chooses the captain's parent model. Don't claim a table entry
+can replace that existing session's model.
 
-The launch integration is a small follow-up in agent-kernel's factory app.
-This repo owns the schema and resolution contract. The app reads them and
-hands resolved values to the kernel. Any execution-adapter work stays generic.
-The README also says pinned reviewer plugins aren't yet loaded by report and
-review lanes. That separate integration must land before those lanes can use
-the routing skills.
+## Unavailable floors and escalation
 
-## Execution differences and fallbacks
+If a reviewer's floor tier is unavailable under the active constraints, the
+lane asks the user. It doesn't run a lower-tier reviewer or silently remove
+`not_family`. Report the blocked role and the unmet requirement. The user can
+choose to wait or explicitly authorize a changed requirement.
 
-Model IDs belong to an execution CLI's catalog. Copilot IDs such as
-`claude-opus-5.5` and `gemini-4-carbon` aren't portable Claude Code IDs.
-Claude Code supports model names such as `opus` and `sonnet`. Those aliases can
-change their target, so record the resolved model version when exposed.
-Don't translate IDs by guessing.
+Unavailability alone isn't permission to escalate. Moving one tier higher on
+deterministic evidence is automatic within the per-lane budget. The kernel
+checks the catalog's tier order and the remaining budget before granting the
+new lease. It must preserve the role's other constraints.
 
-Copilot's task tool accepts a model and a reasoning-effort override. Claude's
-agent interface also selects a model, but effort support depends on its version
-and interface. An adapter must check those capabilities before promising the
-requested tuple. Don't turn `high` into a guessed token budget. If an effort
-setting isn't supported, skip that candidate or use a later explicit candidate
-with default effort.
+For example, evidence could be an exhausted configured test-repair attempt
+limit, with the failed command and results attached. A model's own claim that
+it needs more reasoning isn't deterministic evidence. The catalog contract
+must define accepted evidence and prevent the same event being charged twice.
 
-For a sub-agent, consider only candidates for the current execution CLI and
-preserve their order. The factory app may consider another CLI only when the
-caller has allowed it and that CLI has the required tools and plugins. The table
-doesn't grant access or permission to move work to another provider.
+Escalation starts a fresh run or child attempt, never a mid-session model
+change. Pass a checkpoint of the work and reconcile partial edits before a new
+attempt starts. One escalation moves one adjacent tier, not several at once.
+Further attempts remain subject to the lane budget. If the budget is exhausted
+or no higher eligible tier exists, ask the user rather than bypass the limit.
 
-Try the first eligible candidate. On a confirmed unavailable model, unsupported
-effort or capacity rejection before task execution, record the reason and try
-the next eligible candidate. Attempt each candidate at most once per selection.
-Don't retry a denied operation through another model.
-Invalid config and task failures aren't model availability failures.
-After a child has changed files, stop and report an execution failure rather
-than replay the task on a fallback without reconciling its partial work.
+## Validate the requirements
 
-Never select a model outside the list. A later candidate can cost more than an
-earlier one, as the example `simplify` route allows, but its position explicitly
-authorizes that fallback. Don't infer permission from a label like "stronger".
-When every candidate is unavailable, report the attempted choices and block.
-Don't fall back to the parent model without an explicit table entry for it.
+Extend `go run ./tools/skillcheck` in the implementation change. It should
+validate the role file against the shared catalog contract, including:
 
-Record the effective model and effort when the execution CLI exposes them.
-If it silently changes a requested value, report the mismatch. If it exposes
-no confirmation, mark the effective value unknown. Don't call a requested
-model a verified selection.
+- A supported schema version, known fields and unique role keys.
+- Every registered skill and each of the eight reviewer agent files has a
+  requirement. Mirrors resolve to the canonical skill rather than a new owner.
+- Extra task-role keys have a declared owning skill. Unknown roles fail.
+- Each entry has a non-empty tier known to the catalog contract. Skills can't
+  invent a tier or redefine its ordering.
+- Only supported constraints appear, with valid types and declared context
+  bindings. Reject concrete model, family, effort and fallback-list settings.
 
-### Config checks
+Skillcheck needs a versioned tier and constraint schema from the catalog
+design. It must work offline against that contract. It doesn't need the user's
+live model inventory to validate this repo.
 
-Extend `go run ./tools/skillcheck` in the implementation change. It should reject
-unknown schema versions, duplicate keys and unknown fields. Skill keys must
-match `registry.json`. Reviewer keys must match the eight agent files, and
-additional task-role keys must have declared owners such as `oss-pr-review`.
-Reject unknown roles and empty candidate lists.
+Runtime resolution separately checks whether the active CLI has an eligible
+choice for the requested tier and constraints. A non-empty catalog entry for
+another CLI doesn't count. Test that case for both Claude and Copilot reviews,
+along with missing family provenance, denied leases and unavailable floors.
+Also check that escalation starts fresh execution and respects the lane budget.
 
-Require a known execution CLI, a non-empty model ID and a valid effort value
-or `null` in every tuple. Check that every route-required skill and reviewer
-has an entry. For each enabled review CLI, check that every required child
-route has a candidate for that CLI, including after user overrides. A non-empty
-list for another CLI doesn't count.
-Use runtime capability checks for account-specific availability.
-Static checks can't prove that an account can use a model.
+## Reporting and rollout
 
-Test whole-list override replacement, stable ordering, unsupported effort,
-unavailable models and exhaustion. Check that a child can't cross execution
-CLIs through a task call. Run the same resolver fixtures against the factory
-app's lookup so the two consumers don't choose differently. Check that the
-kernel receives only resolved execution choices and refuses unsupported plans.
+Record the role, requested tier, constraints, pack revision and requirement
+hash. Associate each child with its lease and the actual model and effort
+reported by the execution system. Include the catalog revision, escalation
+evidence and any unmet requirement. Distinguish a requested choice from a
+confirmed one. Keep this metadata out of postable review drafts.
 
-## Report what actually ran
+Start with reviewer agents and the worker-tool lease integration. Keep parent
+models unchanged in that phase. Enable routing only where all required roles
+can resolve and their leases can be tracked. An unavailable floor still asks
+the user. The separate pinned reviewer-plugin loading support noted in the
+README remains a prerequisite for those lanes.
 
-Every parent and child should emit a model-use record. Put it in structured
-run metadata, with a short table in the lane completion or review report.
-Don't put operational metadata into the user's postable review drafts.
+Next, connect the factory app's launch requirements to the catalog and leases.
+Then use bounded child tasks for captain planning and implementation.
+The table, worker-tool contract and catalog schema must be version-compatible
+before enabling either path. This proposal doesn't implement those changes.
 
-Record the run and parent IDs, skill or reviewer key, pack revision, resolved
-policy hash and override source. Include each attempted tuple and rejection
-reason, the selected tuple, and the effective model and effort when known.
-Distinguish table selection from explicit user choice and inherited selection.
-Attach outcome and elapsed time to each attempt.
+## Follow-ups
 
-Include input and output tokens when available, with cache usage reported
-separately. Report billed cost only when the execution system provides it.
-Otherwise say cost is unknown, or label it an estimate with its price source,
-date and billing basis. Subscription credits aren't measured dollar cost.
-Count failed attempts and the parent session, not only successful reviewers.
+Per-model capacity tuning belongs with the catalog and lease service.
+Cost accounting and evals-based tier ranking are separate work. Any cost
+claim must be measured or clearly marked as an estimate.
 
-Compare routes on similar tasks with the same scope and checks. Track accepted
-findings, missed defects found later and rework alongside time and usage.
-The example table is a hypothesis about which models fit each task. We have
-no measured savings or quality improvement to claim yet.
-
-## Rollout
-
-Start with reviewer agents only. Add the schema, resolver and reporting in this
-repo, then teach `review` and `oss-pr-review` to select their existing children.
-Keep parent launch behavior unchanged in phase 1. Run routing tests and reviewer
-evals in both Claude and Copilot sessions, including model-unavailable cases.
-Verify that each required reviewer has an eligible candidate before enabling
-routing for that CLI. Existing evals cover dev workers,
-not reviewer quality, so they can't establish the benefit on their own.
-
-Next, make the small factory app launch integration in agent-kernel. The app
-uses the same pinned policy for dev, report and review lanes and their follow-up
-rounds, then passes resolved choices in the launch plan.
-Gate adoption on the reviewer-plugin loading support noted above.
-Replace independent reviewer rotation with table-driven choices before enabling
-both, so one mechanism doesn't override the other.
-
-Then try bounded `plan` and `implement` orchestration in captain sessions.
-Keep a control using the current session model. Promote routes based on measured
-results. Roll back by disabling routing for new runs or pinning the prior pack.
-Don't change an active run's snapshot.
-
-## Decisions still needed
-
-| Question | Recommendation | Trade-off |
-|---|---|---|
-| How do standalone plugins get the root config? | Generate a checked install resource from the pinned root file. Choose the supported packaging path before phase 1 ships. | One source stays authoritative, but release checks must catch missing or stale copies. |
-| Do we allow fallback to another execution CLI? | Keep phase 1 within the current CLI. Add factory app launch selection across CLIs later if needed. | Fewer availability options, but no surprise changes to tools, login or execution behavior. |
-| Can fallbacks cost more? | Only when a later tuple explicitly allows it. Users can replace a route with a shorter list. | Better availability can increase spend. We don't yet have comparable measured costs for these choices. |
-| How much work should a captain delegate? | Delegate bounded design and implementation work. Keep interactive decisions and acceptance in the parent. | A child adds startup and context-transfer work. Parent reasoning can still limit the result. |
-| Should reviewer models rotate? | Start with a fixed model per reviewer role. Add explicit variants only after comparable evals exist. | Fixed choices are easier to compare. They provide less model diversity across rounds. |
-| Should private overrides apply to follow-ups? | Resolve them at each round start and record the hash. | Users can tune an active lane's next round, but two rounds may use different policies. |
-| Do we need hard spend limits? | Treat them as a separate factory app requirement. The ordered list only controls allowed choices. | A model list doesn't cap tokens, retries or the number of agents. |
+Settle standalone plugin packaging and the versioned schema distribution path.
+Measure orchestration overhead and parent acceptance quality before expanding
+delegation. Those questions don't require concrete model policy in skills.
 
 ## References
 
-Current skill behavior comes from `registry.json` and the `SKILL.md` files
-under `plugins/`. The reviewer role names come from
-`plugins/factory-reviewer/skills/review/agents/`. `README.md` describes pack
-pinning, plugin loading and the current eval limits.
+`registry.json` owns skill names and jobs. The skills under `plugins/` define
+their execution and reporting boundaries. The reviewer agent files define the
+eight local reviewer roles. `README.md` describes pack pinning and plugin loading.
 
-Copilot behavior was checked against this build's CLI documentation for
-`/model`, `/subagents` and reasoning effort, plus its exposed task-tool schema.
-Claude's sub-agent model selection is documented at:
-https://code.claude.com/docs/en/sub-agents
-
-The app and kernel launch boundary is proposed at:
+The kernel-app boundary is proposed at:
 https://github.com/venkatsowrirajan/agent-kernel/blob/main/docs/design/kernel-app-split.md
+
+Claude's per-sub-agent model selection is documented at:
+https://code.claude.com/docs/en/sub-agents
