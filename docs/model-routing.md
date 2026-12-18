@@ -11,6 +11,32 @@ Skills and role prompts never name a concrete model. They name a tier and
 optional constraints. The kernel catalog owns model IDs, supported execution
 CLIs and reasoning effort.
 
+## Scope decision
+
+The user changed the scope on 2026-12-18. Captain message 2 for lane `l6cdee2`
+relayed that direction:
+
+> Narrow the doc to the skills side of a shared design. The concrete model
+> catalog moves to agent-kernel (a separate design doc is being written there).
+
+> Skills and roles never name a concrete model.
+
+The same message fixed the execution policy:
+
+> no model change mid-session (the model is fixed per run). If a reviewer's
+> floor tier is unavailable, the lane asks the user. Escalating one tier on
+> deterministic signals is automatic within a per-lane budget. Model leases
+> are in scope.
+
+This decision replaces the original brief's concrete model table and
+kernel-side lookup of skill roles. Skills own requirements. The kernel owns
+the catalog, resolution and leases. It also replaces downward fallback for an
+unavailable reviewer floor with a user decision.
+
+The sections below follow this revised scope. Concrete model assignments and
+their fallback order must be reviewed in the companion catalog proposal,
+not inferred from this skills table.
+
 ## Shared design boundary
 
 This doc covers the skills side. The companion design is the source of tier
@@ -18,8 +44,10 @@ definitions, their ordering and concrete model choices:
 
 https://github.com/venkatsowrirajan/agent-kernel/blob/main/docs/design/model-catalog.md
 
-That catalog doc is being written separately. Tier names below are examples
-for the shared contract, not a second catalog.
+That is the planned location of a separate prerequisite, not a spec supplied
+by this PR. Until the catalog proposal lands and its contract is versioned,
+the routing described here cannot be implemented or enabled end to end.
+Tier names below are examples for that contract, not a second catalog.
 
 | Owner | Responsibility |
 |---|---|
@@ -292,13 +320,25 @@ Then use bounded child tasks for captain planning and implementation.
 The table, worker-tool contract and catalog schema must be version-compatible
 before enabling either path. This proposal doesn't implement those changes.
 
+## Open decisions
+
+The scope decision above settles catalog ownership, fixed-per-run models,
+reviewer floors and budgeted escalation. Those choices aren't reopened here.
+The skills-side trade-offs still need a decision:
+
+| Question | Recommendation | Trade-off |
+|---|---|---|
+| Accept `roles.json` rather than frontmatter or registry entries? | Keep one role-to-tier file with registry-backed ownership checks. | Easier to inspect all role requirements, but the file must ship with each plugin install. |
+| How should standalone plugins receive that file? | Generate a checked resource from the pinned root table. | Avoids separate policy copies, but adds a packaging check. |
+| How should skillcheck get the catalog contract? | Pin a versioned tier and constraint schema that works offline. | Checks are repeatable, but schema changes need a coordinated update across repos. |
+| What must land before phase 1 is enabled? | Require the catalog contract and tracked child leases, including failure and cancellation handling. | Delays adoption until both sides are ready, rather than claiming tier routing without enforceable leases. |
+
 ## Follow-ups
 
 Per-model capacity tuning belongs with the catalog and lease service.
 Cost accounting and evals-based tier ranking are separate work. Any cost
 claim must be measured or clearly marked as an estimate.
 
-Settle standalone plugin packaging and the versioned schema distribution path.
 Measure orchestration overhead and parent acceptance quality before expanding
 delegation. Those questions don't require concrete model policy in skills.
 
