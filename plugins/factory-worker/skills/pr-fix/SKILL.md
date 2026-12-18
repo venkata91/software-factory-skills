@@ -7,9 +7,7 @@ description: Fix what a follow-up round on your delivered PR shows, inside the l
 
 A follow-up round gives you what the PR showed since your last delivery. Fix it in the worktree,
 commit, and report. Fix root causes, never silence failures or guess an author's intent. Rate
-severity using the shared
-[review-core vocabulary](../../../factory-reviewer/skills/review-core/references/severity.md).
-Preserve the review's impact-based severity, do not reinterpret confidence as impact.
+severity as Critical, Important or Suggestion.
 
 ## Your input
 
@@ -82,13 +80,9 @@ test command.
 ## Your report
 
 Report `complete` with a short summary of what you changed, one line per review or check you acted
-on. This is a worker report, so do not apply a voice pass even if the kernel posts it as an automated
-reply. For a reviewer reply or PR-body draft explicitly delivered under the user's name, invoke
-`write-like-me` as a wording-only final pass. Use `factory-reviewer:write-like-me` when captain and
-reviewer plugins are both loaded, or the bare catalog name when listed that way. Preserve finding
-order, severity, anchors, evidence and fixes, then mechanically check punctuation, banned words
-supplied by the voice skill and diff anchors as described in review-pr's postable-text reference.
-Name each review or comment by its id and say what you did about it, including
+on. In a review round the kernel posts that summary on the PR as an automated agent's reply, so write
+it for the reviewers. Invoke the `write-like-me` skill for that summary and any reviewer reply or
+PR-body draft the kernel will deliver. Name each review or comment by its id and say what you did about it, including
 the comments you left alone and why.
 
 If nothing needs to change, commit nothing and report `complete` with `no_change`, giving the reason.
