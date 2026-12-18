@@ -1,0 +1,16 @@
+{
+  "name": "factory-reviewer",
+  "version": "0.0.1",
+  "description": "Skills for agent-kernel report and review lanes: local change review, OSS PR review drafts, and writing in the user's voice. They never deliver.",
+  "author": {
+    "name": "venkata91"
+  },
+  "repository": "https://github.com/venkata91/software-factory-skills",
+  "license": "MIT",
+  "keywords": [
+    "agent-kernel",
+    "review",
+    "report",
+    "writing"
+  ]
+}

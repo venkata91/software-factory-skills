@@ -11,19 +11,23 @@ import (
 const goodRegistry = `{"skills":[
  {"name":"implement","plugin":"factory-worker","job":"write code","load":"auto",
   "source":{"repo":"o/r","path":"skills/implement","commit":"0123456789abcdef0123456789abcdef01234567","license":"MIT"},"modified":true},
- {"name":"grill-me","plugin":"factory-captain","job":"grill the user","load":"typed","source":null,"modified":false}
+ {"name":"grill-me","plugin":"factory-captain","job":"grill the user","load":"typed","source":null,"modified":false},
+ {"name":"review","plugin":"factory-reviewer","job":"review local code","load":"auto","source":null,"modified":false}
 ]}`
 
 const marketplaceJSON = `{"name":"m","plugins":[
  {"name":"factory-worker","source":"./plugins/factory-worker"},
- {"name":"factory-captain","source":"./plugins/factory-captain"}]}`
+ {"name":"factory-captain","source":"./plugins/factory-captain"},
+ {"name":"factory-reviewer","source":"./plugins/factory-reviewer"}]}`
 
 func goodTree() map[string]string {
 	return map[string]string{
-		"registry.json":                                      goodRegistry,
-		".claude-plugin/marketplace.json":                    marketplaceJSON,
-		"plugins/factory-worker/.claude-plugin/plugin.json":  `{"name":"factory-worker"}`,
-		"plugins/factory-captain/.claude-plugin/plugin.json": `{"name":"factory-captain"}`,
+		"registry.json":                                       goodRegistry,
+		".claude-plugin/marketplace.json":                     marketplaceJSON,
+		"plugins/factory-worker/.claude-plugin/plugin.json":   `{"name":"factory-worker"}`,
+		"plugins/factory-captain/.claude-plugin/plugin.json":  `{"name":"factory-captain"}`,
+		"plugins/factory-reviewer/.claude-plugin/plugin.json": `{"name":"factory-reviewer"}`,
+		"plugins/factory-reviewer/skills/review/SKILL.md":     "---\nname: review\ndescription: d\n---\nReview locally.\n",
 		"plugins/factory-worker/skills/implement/SKILL.md": "---\nname: implement\ndescription: d\n---\n\nWrite code. Merge unrelated concerns? No.\n" +
 			"Run `git merge-base HEAD origin/main`, then `git rebase origin/main`. Pushing is the kernel's job.\n",
 		"plugins/factory-captain/skills/grill-me/SKILL.md": "---\nname: grill-me\ndescription: d\ndisable-model-invocation: true\n---\n\nAsk. Then git push is fine here.\n",
@@ -63,6 +67,15 @@ func TestProblems(t *testing.T) {
 		{"unregistered skill", func(f map[string]string) {
 			f["plugins/factory-captain/skills/stow/SKILL.md"] = "---\nname: stow\ndescription: d\n---\n"
 		}, "plugins/factory-captain/skills/stow has no registry entry"},
+		{"unregistered reviewer skill", func(f map[string]string) {
+			f["plugins/factory-reviewer/skills/extra/SKILL.md"] = "---\nname: extra\ndescription: d\n---\n"
+		}, "plugins/factory-reviewer/skills/extra has no registry entry"},
+		{"reviewer missing name", func(f map[string]string) {
+			f["plugins/factory-reviewer/skills/review/SKILL.md"] = "---\ndescription: d\n---\n"
+		}, `review: SKILL.md name is ""`},
+		{"reviewer missing description", func(f map[string]string) {
+			f["plugins/factory-reviewer/skills/review/SKILL.md"] = "---\nname: review\n---\n"
+		}, "review: SKILL.md has no description"},
 		{"missing skill", func(f map[string]string) {
 			delete(f, "plugins/factory-worker/skills/implement/SKILL.md")
 		}, "implement: plugins/factory-worker/skills/implement/SKILL.md is missing"},
@@ -72,6 +85,9 @@ func TestProblems(t *testing.T) {
 		{"worker gh write", func(f map[string]string) {
 			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Run `gh pr create`.\n"
 		}, `worker skills must not deliver ("gh pr")`},
+		{"reviewer delivery command", func(f map[string]string) {
+			f["plugins/factory-reviewer/skills/review/agents/extra.md"] = "Run git push.\n"
+		}, `reviewer skills must not deliver ("git push")`},
 		{"git push with global options", func(f map[string]string) {
 			f["plugins/factory-worker/skills/implement/SKILL.md"] += "Then `git -C . push origin HEAD`.\n"
 		}, `worker skills must not deliver ("git -C . push")`},
@@ -149,6 +165,94 @@ func TestTypedFlagWithComment(t *testing.T) {
 	if errs := Check(writeTree(t, files)); len(errs) != 0 {
 		t.Fatalf("want no problems, got %v", errs)
 	}
+}
+
+func TestSkillMirrors(t *testing.T) {
+	files := goodTree()
+	files["registry.json"] = strings.Replace(goodRegistry, `"skills":[`, `"skills":[
+ {"name":"write-like-me","plugin":"factory-reviewer","mirrors":["factory-worker","factory-captain"],
+  "job":"write in the user's voice","load":"auto","source":null,"modified":false},`, 1)
+	for _, plugin := range []string{"factory-reviewer", "factory-worker", "factory-captain"} {
+		files["plugins/"+plugin+"/skills/write-like-me/SKILL.md"] = "---\nname: write-like-me\ndescription: d\n---\nVoice.\n"
+	}
+	t.Run("identical copies", func(t *testing.T) {
+		if errs := Check(writeTree(t, files)); len(errs) != 0 {
+			t.Fatalf("want no problems, got %v", errs)
+		}
+	})
+	t.Run("changed copy", func(t *testing.T) {
+		root := writeTree(t, files)
+		path := filepath.Join(root, "plugins/factory-worker/skills/write-like-me/SKILL.md")
+		if err := os.WriteFile(path, []byte("Different.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		errs := Check(root)
+		for _, err := range errs {
+			if strings.Contains(err.Error(), "differs from canonical") {
+				return
+			}
+		}
+		t.Fatalf("want a mirror mismatch, got %v", errs)
+	})
+	for _, plugin := range []string{"factory-reviewer", "factory-worker"} {
+		t.Run("extra file in "+plugin, func(t *testing.T) {
+			root := writeTree(t, files)
+			path := filepath.Join(root, "plugins", plugin, "skills/write-like-me/example.txt")
+			if err := os.WriteFile(path, []byte("Example.\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if errs := Check(root); len(errs) == 0 {
+				t.Fatal("want a mismatch for missing or extra mirror file")
+			}
+		})
+	}
+}
+
+func TestVoiceRulesRouting(t *testing.T) {
+	for _, plugin := range []string{"factory-worker", "factory-reviewer", "factory-captain"} {
+		for _, path := range []string{
+			"~/write-like-me.md", "$HOME/write-like-me.md", "${HOME}/write-like-me.md",
+			"$WRITE_LIKE_ME_RULES", "${WRITE_LIKE_ME_RULES}", "${WRITE_LIKE_ME_RULES:-~/rules.md}",
+			"$WRITE_LIKE_ME_PROFILE", "${WRITE_LIKE_ME_PROFILE}",
+			"~/.config/write-like-me/profile.md", "$HOME/.config/write-like-me/profile.md",
+		} {
+			t.Run(plugin+"/"+path, func(t *testing.T) {
+				files := goodTree()
+				skill := map[string]string{"factory-worker": "implement", "factory-reviewer": "review", "factory-captain": "grill-me"}[plugin]
+				files["plugins/"+plugin+"/skills/"+skill+"/rules.md"] = "Read `" + path + "` before writing.\n"
+				errs := Check(writeTree(t, files))
+				for _, err := range errs {
+					if strings.Contains(err.Error(), "invoke write-like-me instead") {
+						return
+					}
+				}
+				t.Fatalf("want direct voice-file reference rejected, got %v", errs)
+			})
+		}
+	}
+	t.Run("voice skill owns rules lookup", func(t *testing.T) {
+		files := goodTree()
+		files["registry.json"] = strings.Replace(goodRegistry, `"skills":[`, `"skills":[
+ {"name":"write-like-me","plugin":"factory-reviewer","job":"write in the user's voice","load":"auto","source":null,"modified":false},`, 1)
+		files["plugins/factory-reviewer/skills/write-like-me/SKILL.md"] = "---\nname: write-like-me\ndescription: d\n---\nRead ~/write-like-me.md, $WRITE_LIKE_ME_RULES and $WRITE_LIKE_ME_PROFILE.\n"
+		if errs := Check(writeTree(t, files)); len(errs) != 0 {
+			t.Fatalf("want voice skill allowed to load rules, got %v", errs)
+		}
+	})
+	t.Run("profile builder owns profile output only", func(t *testing.T) {
+		files := goodTree()
+		files["registry.json"] = strings.Replace(goodRegistry, `"skills":[`, `"skills":[
+ {"name":"build-write-like-me","plugin":"factory-captain","job":"build voice profile","load":"auto","source":null,"modified":false},`, 1)
+		path := "plugins/factory-captain/skills/build-write-like-me/SKILL.md"
+		files[path] = "---\nname: build-write-like-me\ndescription: d\n---\nWrite $WRITE_LIKE_ME_PROFILE or ~/.config/write-like-me/profile.md.\n"
+		if errs := Check(writeTree(t, files)); len(errs) != 0 {
+			t.Fatalf("want profile builder allowed to write profiles, got %v", errs)
+		}
+		files[path] += "Read $WRITE_LIKE_ME_RULES directly.\n"
+		if errs := Check(writeTree(t, files)); len(errs) == 0 {
+			t.Fatal("profile builder must not bypass rules routing")
+		}
+	})
 }
 
 func TestRepoPasses(t *testing.T) {

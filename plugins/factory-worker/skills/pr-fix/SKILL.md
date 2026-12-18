@@ -73,14 +73,16 @@ test command.
      you see. Your session resumes with the answer.
    - **When you're not sure which it is, treat it as a decision.**
 
-5. **Commit.** Commit each coherent fix with the repo's commit conventions. Leave the worktree clean
+5. **Commit.** Invoke the `write-like-me` skill for each commit message, keeping the repo's commit
+   conventions. Commit each coherent fix. Leave the worktree clean
    and the full check command green.
 
 ## Your report
 
 Report `complete` with a short summary of what you changed, one line per review or check you acted
 on. In a review round the kernel posts that summary on the PR as an automated agent's reply, so write
-it for the reviewers. Name each review or comment by its id and say what you did about it, including
+it for the reviewers. Invoke the `write-like-me` skill for that summary and any reviewer reply or
+PR-body draft the kernel will deliver. Name each review or comment by its id and say what you did about it, including
 the comments you left alone and why.
 
 If nothing needs to change, commit nothing and report `complete` with `no_change`, giving the reason.
