@@ -70,6 +70,11 @@ Example fragment:
         "harness": "claude",
         "model": "opus",
         "reasoning_effort": null
+      },
+      {
+        "harness": "claude",
+        "model": "sonnet",
+        "reasoning_effort": null
       }
     ]
   }
@@ -91,17 +96,17 @@ Read candidates from left to right. `default` represents JSON `null`.
 | `factory-worker:simplify` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)` |
 | `factory-worker:validate` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)` |
 | `factory-captain:plan` | `(copilot, gpt-6.3-astra, high)`, `(copilot, claude-opus-5.5, high)`, `(claude, opus, default)` |
-| `factory-reviewer:review` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)` |
-| `factory-reviewer:oss-pr-review` | `(copilot, gpt-6.3-astra, high)`, `(copilot, gpt-6.1-sol, high)` |
-| `factory-reviewer:review/code-reviewer` | `(copilot, claude-opus-5.5, high)`, `(copilot, gemini-4-carbon, high)`, `(claude, opus, default)` |
-| `factory-reviewer:review/silent-failure-hunter` | `(copilot, gemini-4-carbon, high)`, `(copilot, claude-opus-5.5, high)` |
-| `factory-reviewer:review/type-design-analyzer` | `(copilot, gpt-6.3-astra, high)`, `(copilot, claude-opus-5.5, high)` |
-| `factory-reviewer:review/pr-test-analyzer` | `(copilot, claude-opus-5.5, high)`, `(copilot, gpt-6.1-sol, high)` |
-| `factory-reviewer:review/comment-analyzer` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)` |
-| `factory-reviewer:review/security` | `(copilot, claude-opus-5.5, high)`, `(copilot, gemini-4-carbon, high)` |
-| `factory-reviewer:review/git-history` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)` |
-| `factory-reviewer:review/prior-pr-history` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)` |
-| `factory-reviewer:oss-pr-review/simplification` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)` |
+| `factory-reviewer:review` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
+| `factory-reviewer:oss-pr-review` | `(copilot, gpt-6.3-astra, high)`, `(copilot, gpt-6.1-sol, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
+| `factory-reviewer:review/code-reviewer` | `(copilot, claude-opus-5.5, high)`, `(copilot, gemini-4-carbon, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
+| `factory-reviewer:review/silent-failure-hunter` | `(copilot, gemini-4-carbon, high)`, `(copilot, claude-opus-5.5, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
+| `factory-reviewer:review/type-design-analyzer` | `(copilot, gpt-6.3-astra, high)`, `(copilot, claude-opus-5.5, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
+| `factory-reviewer:review/pr-test-analyzer` | `(copilot, claude-opus-5.5, high)`, `(copilot, gpt-6.1-sol, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
+| `factory-reviewer:review/comment-analyzer` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
+| `factory-reviewer:review/security` | `(copilot, claude-opus-5.5, high)`, `(copilot, gemini-4-carbon, high)`, `(claude, opus, default)`, `(claude, sonnet, default)` |
+| `factory-reviewer:review/git-history` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
+| `factory-reviewer:review/prior-pr-history` | `(copilot, gpt-6.1-sol, high)`, `(copilot, mai-code-2, default)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
+| `factory-reviewer:oss-pr-review/simplification` | `(copilot, mai-code-2, default)`, `(copilot, gpt-6.1-sol, high)`, `(claude, sonnet, default)`, `(claude, opus, default)` |
 | `factory-reviewer:oss-pr-review/claude-code-review` | `(claude, opus, default)`, `(claude, sonnet, default)` |
 
 `oss-pr-review` would reuse the `review/code-reviewer` route for its correctness
@@ -298,7 +303,10 @@ Reject unknown roles and empty candidate lists.
 
 Require a known execution CLI, a non-empty model ID and a valid effort value
 or `null` in every tuple. Check that every route-required skill and reviewer
-has an entry. Use runtime capability checks for account-specific availability.
+has an entry. For each enabled review CLI, check that every required child
+route has a candidate for that CLI, including after user overrides. A non-empty
+list for another CLI doesn't count.
+Use runtime capability checks for account-specific availability.
 Static checks can't prove that an account can use a model.
 
 Test whole-list override replacement, stable ordering, unsupported effort,
@@ -335,7 +343,9 @@ no measured savings or quality improvement to claim yet.
 Start with reviewer agents only. Add the schema, resolver and reporting in this
 repo, then teach `review` and `oss-pr-review` to select their existing children.
 Keep parent launch behavior unchanged in phase 1. Run routing tests and reviewer
-evals, including model-unavailable cases. Existing evals cover dev workers,
+evals in both Claude and Copilot sessions, including model-unavailable cases.
+Verify that each required reviewer has an eligible candidate before enabling
+routing for that CLI. Existing evals cover dev workers,
 not reviewer quality, so they can't establish the benefit on their own.
 
 Next, make the small factory app launch integration in agent-kernel. The app
