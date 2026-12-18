@@ -210,7 +210,12 @@ func TestSkillMirrors(t *testing.T) {
 
 func TestVoiceRulesRouting(t *testing.T) {
 	for _, plugin := range []string{"factory-worker", "factory-reviewer", "factory-captain"} {
-		for _, path := range []string{"~/write-like-me.md", "$HOME/write-like-me.md", "${HOME}/write-like-me.md"} {
+		for _, path := range []string{
+			"~/write-like-me.md", "$HOME/write-like-me.md", "${HOME}/write-like-me.md",
+			"$WRITE_LIKE_ME_RULES", "${WRITE_LIKE_ME_RULES}", "${WRITE_LIKE_ME_RULES:-~/rules.md}",
+			"$WRITE_LIKE_ME_PROFILE", "${WRITE_LIKE_ME_PROFILE}",
+			"~/.config/write-like-me/profile.md", "$HOME/.config/write-like-me/profile.md",
+		} {
 			t.Run(plugin+"/"+path, func(t *testing.T) {
 				files := goodTree()
 				skill := map[string]string{"factory-worker": "implement", "factory-reviewer": "review", "factory-captain": "grill-me"}[plugin]
@@ -229,9 +234,23 @@ func TestVoiceRulesRouting(t *testing.T) {
 		files := goodTree()
 		files["registry.json"] = strings.Replace(goodRegistry, `"skills":[`, `"skills":[
  {"name":"write-like-me","plugin":"factory-reviewer","job":"write in the user's voice","load":"auto","source":null,"modified":false},`, 1)
-		files["plugins/factory-reviewer/skills/write-like-me/SKILL.md"] = "---\nname: write-like-me\ndescription: d\n---\nRead ~/write-like-me.md.\n"
+		files["plugins/factory-reviewer/skills/write-like-me/SKILL.md"] = "---\nname: write-like-me\ndescription: d\n---\nRead ~/write-like-me.md, $WRITE_LIKE_ME_RULES and $WRITE_LIKE_ME_PROFILE.\n"
 		if errs := Check(writeTree(t, files)); len(errs) != 0 {
 			t.Fatalf("want voice skill allowed to load rules, got %v", errs)
+		}
+	})
+	t.Run("profile builder owns profile output only", func(t *testing.T) {
+		files := goodTree()
+		files["registry.json"] = strings.Replace(goodRegistry, `"skills":[`, `"skills":[
+ {"name":"build-write-like-me","plugin":"factory-captain","job":"build voice profile","load":"auto","source":null,"modified":false},`, 1)
+		path := "plugins/factory-captain/skills/build-write-like-me/SKILL.md"
+		files[path] = "---\nname: build-write-like-me\ndescription: d\n---\nWrite $WRITE_LIKE_ME_PROFILE or ~/.config/write-like-me/profile.md.\n"
+		if errs := Check(writeTree(t, files)); len(errs) != 0 {
+			t.Fatalf("want profile builder allowed to write profiles, got %v", errs)
+		}
+		files[path] += "Read $WRITE_LIKE_ME_RULES directly.\n"
+		if errs := Check(writeTree(t, files)); len(errs) == 0 {
+			t.Fatal("profile builder must not bypass rules routing")
 		}
 	})
 }

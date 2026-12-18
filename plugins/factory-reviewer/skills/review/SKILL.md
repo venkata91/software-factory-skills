@@ -11,10 +11,27 @@ senior engineer would actually raise, each with a concrete fix — never a wall 
 
 ## Output boundary
 
-Produce a local, severity-ranked findings report for the author or a fix round (e.g. `pr-fix`).
-Never push, post comments, approve, or change PR state. The kernel owns delivery.
+In standalone use, produce a local, severity-ranked findings report for the author or a fix round
+(e.g. `pr-fix`). Never push, post comments, approve a PR on GitHub, or change forge state.
+The kernel owns delivery. Internal lane verdicts are different from GitHub approvals.
 If asked for `--comment`, write drafts locally instead. Use the fixed checkout and PR context
 provided in the lane brief. Do not fetch PR context yourself.
+
+**Kernel review lane.** The brief's output contract takes precedence over standalone Markdown and
+advisory wording in this skill or its roles. Finish through the brief's `approve` or `request_changes`
+tool, even on a clean review. A Markdown summary alone does not finish the lane. Map severity as follows
+when the brief uses kernel severities:
+
+| Report severity | Kernel severity |
+|---|---|
+| Critical | `blocking` |
+| Important | `should_fix` |
+| Suggestion | `nit` |
+
+Use `request_changes` for verified blocking findings. Otherwise use `approve`, carrying non-blocking
+findings in the fields the brief supports. Follow its schema rather than inventing fields.
+If required inputs or verdict tools are missing, report that limitation through the brief's reporting
+mechanism. Do not treat an incomplete review as clean.
 
 Someone else's open source PR belongs to `oss-pr-review`. That skill owns cross-round findings
 and postable drafts. This skill owns the author's local code-review report.
@@ -26,8 +43,9 @@ sub-agent when sub-agents are available (fresh context, parallelizable); otherwi
 inline, one role at a time.
 
 **Every role reports under one contract:** score each finding 0-100 for confidence and surface only
-those ≥ 80; tag each with a severity (Critical / Important / Suggestion) as a separate axis from
-confidence; stay advisory — surface findings with a concrete fix, never block. This contract overrides
+those ≥ 80, and tag each with a severity (Critical / Important / Suggestion) separately from confidence.
+Surface findings with a concrete fix. Standalone reports are advisory. In a kernel review lane,
+verified Critical findings are blocking and use the verdict contract above. This contract overrides
 any different scale or posture a bundled role's own prompt describes.
 
 - **code-reviewer** (`agents/code-reviewer.md`) — guideline compliance, correctness, edge cases.
@@ -52,16 +70,42 @@ guidance from `~/AGENTS.md` or `~/.config/agents/AGENTS.md` when present. Repo g
 over global guidance. Include the applicable guidance in each reviewer role's prompt so sub-agents review
 against the same rules instead of relying on memory.
 
-Pin a fixed point and confirm there is something to review:
+Use the checkout and base named in the brief, even if it supplies only a base ref such as
+`origin/<base>` rather than a full set of pinned inputs. Set `BASE_REF` to that base and `HEAD_REF`
+to the supplied head, or `HEAD` in standalone use when no head was specified. Do not guess the base
+from the default branch or the previous commit. If the base is absent, unresolvable, or has no merge
+base in local history, report the limitation and stop without a clean verdict.
+
+Run this in the named checkout. `REVIEW_SCOPE=uncommitted` is only for an explicitly requested review
+of staged, unstaged and untracked changes. Inspect both diffs and the untracked files in that mode,
+even when the committed diff is empty. Do not use it to replace a pinned committed review.
 
 ```bash
-BASE=$(git merge-base HEAD origin/HEAD 2>/dev/null || git rev-parse HEAD~1)
-git diff --name-only "$BASE"...HEAD   # must be non-empty
+set -eu
+case "${REVIEW_SCOPE:-committed}" in
+  committed)
+    : "${BASE_REF:?No review base supplied. Report this limitation rather than guessing.}"
+    HEAD_SHA=$(git rev-parse --verify "${HEAD_REF:-HEAD}^{commit}")
+    BASE_SHA=$(git rev-parse --verify "${BASE_REF}^{commit}")
+    MERGE_BASE=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+    git diff --name-only "$MERGE_BASE" "$HEAD_SHA"
+    ;;
+  uncommitted)
+    HEAD_SHA=$(git rev-parse --verify HEAD)
+    git diff --cached --name-only
+    git diff --name-only
+    git ls-files --others --exclude-standard
+    ;;
+  *)
+    printf 'Unknown review scope: %s\n' "$REVIEW_SCOPE" >&2
+    exit 1
+    ;;
+esac
 ```
 
-**Pinned inputs.** When the caller pins the checkout, base and head commits, guidance, and spec (as
-`oss-pr-review` does when requesting a local report), use exactly those. Do not rediscover the base from
-`origin/HEAD` or re-read guidance from the checkout. Read code only through git against the named
+**Pinned inputs.** Use each checkout, base, head, guidance or spec input the caller pins exactly as
+supplied. Do not rediscover those inputs or re-read pinned guidance from the checkout.
+For a pinned committed review, read code only through git against the named
 checkout (`git -C <checkout> show|diff|grep|log`), never by opening its files, because the checkout
 may hold untrusted code.
 
@@ -71,7 +115,10 @@ a bundled role suggests GitHub commands or posting.
 
 **Skip and report the skip reason** (post nothing) if: the diff is empty, the PR is closed, the change
 is trivially correct (dependency bump, single config value, no logic), or this exact `HEAD_SHA` was
-already reviewed with no new commits.
+already reviewed with no new commits. An uncommitted review also depends on the current index and
+working tree, so a prior verdict for `HEAD_SHA` alone is not a reason to skip it.
+In a kernel review lane, report skips and finish through the brief's verdict tools when the review
+was complete. Missing scope or evidence is a limitation, not a clean-review skip.
 
 ## 2. Pick the applicable roles
 
@@ -132,10 +179,15 @@ tag independently, so a high-confidence finding can still be a Suggestion.
 
 ## 7. Emit
 
-Invoke the `write-like-me` skill before drafting review text or comments that will go out under
-the user's name. Keep the evidence and severity unchanged.
+Invoke this plugin's `write-like-me` skill before drafting review text or comments that will go out
+under the user's name. Use its exact catalog invocation name: `factory-reviewer:write-like-me` when
+captain and reviewer plugins are both loaded, or `write-like-me` when the catalog lists it bare.
+Keep the evidence and severity unchanged.
 
-Group the local report by the shared severity vocabulary, with `file:line` and a fix per finding:
+In a kernel review lane, emit the brief's terminal verdict with mapped severities as described above.
+Do not substitute the standalone summary below for that tool call.
+
+For standalone use, group the local report by the shared severity vocabulary, with `file:line` and a fix per finding:
 
 ```markdown
 # Review Summary
@@ -149,8 +201,7 @@ Group the local report by the shared severity vocabulary, with `file:line` and a
 - what's well done
 ```
 
-Always emit this summary, even with zero findings (a `# Review Summary` of `👍 LGTM` plus any
-strengths) — a clean review still reports.
+In standalone use, emit this summary even with zero findings. State that no findings were found.
 
 If comment drafts were requested, write them to a local file with path, line and body per finding.
 Line numbers must fall inside the pinned diff range. Never post them.
@@ -163,12 +214,14 @@ Line numbers must fall inside the pinned diff range. Never post them.
 ## Red flags
 
 - Posting a finding without verifying the line against the real diff.
-- Delivering changes or posting any review text instead of reporting locally.
+- Delivering changes or posting review text on GitHub instead of using the brief's internal verdict
+  tools or reporting locally in standalone use.
 - Reporting style a linter already enforces, or a pre-existing issue on an untouched line.
 - Reviewing without loading repo/global AGENTS.md guidance when those files exist, or not passing that
   guidance to reviewer sub-agents.
 - Telling a reviewer sub-agent the code is correct before it looks (anchoring it to agreement).
-- Demanding mandatory changes that block the PR — surface findings; the author decides.
+- Treating a verified Critical finding as advisory in a kernel review lane, or calling GitHub
+  approval commands instead of the brief's internal `approve` tool.
 
 ## Verification checklist
 
@@ -177,4 +230,4 @@ Line numbers must fall inside the pinned diff range. Never post them.
 - [ ] Every changed file covered by at least one role.
 - [ ] Every emitted finding scores ≥ 80, survives the exclusion list, and names a concrete fix.
 - [ ] No duplicate of an existing PR comment.
-- [ ] A local summary is emitted even when the review is clean. Every draft comment's line is within the diff range, and nothing was posted.
+- [ ] A kernel review ends with the brief's verdict tool and mapped severities. Standalone use emits a local summary even when clean. Every draft comment's line is within the diff range, and nothing was posted.

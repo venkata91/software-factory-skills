@@ -26,9 +26,10 @@ const (
 )
 
 var (
-	deliveryRe   = regexp.MustCompile(`\bgit` + opts + `\s+(?:push|worktree)\b|\bgh` + opts + `\s+(?:pr|api|repo)\b`)
-	shaRe        = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	voiceRulesRe = regexp.MustCompile(`(?:~/|\$HOME/|\$\{HOME\}/)write-like-me\.md\b`)
+	deliveryRe     = regexp.MustCompile(`\bgit` + opts + `\s+(?:push|worktree)\b|\bgh` + opts + `\s+(?:pr|api|repo)\b`)
+	shaRe          = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	voiceRulesRe   = regexp.MustCompile(`(?:~/|\$HOME/|\$\{HOME\}/)write-like-me\.md\b|\bWRITE_LIKE_ME_RULES\b`)
+	voiceProfileRe = regexp.MustCompile(`\bWRITE_LIKE_ME_PROFILE\b|\bwrite-like-me/profile\.md\b`)
 )
 
 type registry struct {
@@ -185,9 +186,10 @@ func checkVoiceRules(root string) []error {
 			errs = append(errs, err)
 			return nil
 		}
+		profileBuilder := parts[0] == "factory-captain" && parts[2] == "build-write-like-me"
 		for i, line := range strings.Split(string(body), "\n") {
-			if voiceRulesRe.MatchString(line) {
-				errs = append(errs, fmt.Errorf("plugins/%s:%d: invoke write-like-me instead of referencing its rules file directly", filepath.ToSlash(rel), i+1))
+			if voiceRulesRe.MatchString(line) || (!profileBuilder && voiceProfileRe.MatchString(line)) {
+				errs = append(errs, fmt.Errorf("plugins/%s:%d: invoke write-like-me instead of referencing its rules or profile files directly", filepath.ToSlash(rel), i+1))
 			}
 		}
 		return nil

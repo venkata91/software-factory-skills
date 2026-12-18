@@ -8,6 +8,8 @@ These are the skills agent-kernel's software factory runs on. The versioned pack
 
 Lane skills never push or post on a PR. The kernel owns delivery. `review` reports on a local code change for its author. `oss-pr-review` owns reviews of someone else's open source PR, including later rounds and comment drafts.
 
+In a kernel review lane, `review` uses the brief's base and head and finishes with its internal verdict tools. It never substitutes the previous commit for a missing base. In a report lane, `oss-pr-review` uses the supplied PR snapshot, stays inside the worktree and returns findings through `complete`. Its live-refresh workflow and persistent ledger are for standalone captain sessions.
+
 Each job has exactly one skill. [`registry.json`](registry.json) lists every skill with its job, its owning plugin, how it loads and where it was copied from. Its `mirrors` field lists plugins that carry an identical copy, not a second job owner. Each skill's own `SKILL.md` says what it does.
 
 ## Install and pin
@@ -38,7 +40,9 @@ In Claude Code:
 
 `write-like-me` writes in your voice from a profile at `~/.config/write-like-me/profile.md`. Without one it follows your rules file, `~/write-like-me.md`, if you have it, and writes plain if you don't. Ask the captain to build your voice profile, and `build-write-like-me` makes it from your PRs, comments, docs and chat. The profile stays on your machine.
 
-The canonical `write-like-me` content lives in `factory-reviewer`. Worker and captain plugins carry copies so each plugin works on its own. Edit the canonical file, copy it to both mirrors, and run skillcheck. It rejects differences in content or files. Skills that draft PR bodies, commit messages or comments invoke `write-like-me`, rather than opening the rules file themselves.
+The canonical `write-like-me` content lives in `factory-reviewer`. Worker and captain plugins carry copies so each plugin works on its own. Edit the canonical file, copy it to both mirrors, and run skillcheck. It rejects differences in content or files. With captain and reviewer installed together, Copilot lists both voice copies under qualified names. Use `factory-reviewer:write-like-me` in that session, not the ambiguous bare name.
+
+Skills that draft PR bodies, commit messages or comments invoke the voice skill using its catalog name, rather than opening its rules or profile files themselves. `build-write-like-me` may write and check the profile it builds, but it does not read the voice rules file.
 
 ## Changing a skill
 
