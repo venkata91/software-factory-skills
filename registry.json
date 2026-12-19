@@ -104,12 +104,7 @@
       "plugin": "factory-reviewer",
       "job": "supply the shared review method and neutral findings contract to audience wrappers",
       "load": "internal",
-      "source": {
-        "repo": "ronaknnathani/relay",
-        "path": "skills/review",
-        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
-        "license": "MIT"
-      },
+      "source": null,
       "modified": true
     },
     {
@@ -117,12 +112,7 @@
       "plugin": "factory-reviewer",
       "job": "review a local code change for the author and report findings without posting",
       "load": "auto",
-      "source": {
-        "repo": "ronaknnathani/relay",
-        "path": "skills/review",
-        "commit": "5ab51c2d8af79f04294f91621a5b65e21f39dd53",
-        "license": "MIT"
-      },
+      "source": null,
       "modified": true
     },
     {

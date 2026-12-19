@@ -1,10 +1,15 @@
-This repository contains modified copies of skills from these projects. Each
-is under the MIT License. registry.json records the upstream path and commit
-for every copied skill.
+This repository contains skills and role prompts derived from these projects.
+Each is under the MIT License. registry.json records the upstream path and
+commit for skills maintained as copies. Provenance for the locally maintained
+review workflows is recorded below.
 
 relay (https://github.com/ronaknnathani/relay)
   Copyright (c) 2026 Ronak Nathani
-  Skills: clarify, plan, implement, simplify, validate, pr-fix, review, review-core
+  Skills: clarify, plan, implement, simplify, validate, pr-fix
+  The locally maintained review and review-core workflows were developed from
+  skills/review at commit 5ab51c2d8af79f04294f91621a5b65e21f39dd53.
+  The eight role prompts in plugins/factory-reviewer/skills/review-core/agents
+  remain unchanged from the agents directory at that upstream revision.
 
 mattpocock/skills (https://github.com/mattpocock/skills)
   Copyright (c) 2026 Matt Pocock
