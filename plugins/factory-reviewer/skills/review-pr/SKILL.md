@@ -1,6 +1,12 @@
 ---
 name: review-pr
-description: Review someone else's open source pull request (apache/celeborn, apache/spark, apache/iceberg, lance-format, and similar) as drafts in the user's voice, written to files for approval before posting. Use for first reviews, re-reviews, and final approval passes on PRs the user did not write, with adversarial fault-injection testing, fix-the-class verification and a full pass against the base every round.
+description: >-
+  Review any pull request the user did not write, including internal projects and
+  open source repositories such as apache/celeborn, apache/spark, apache/iceberg
+  and lance-format. Write drafts to files in the user's voice for approval before
+  posting. Use for first reviews, re-reviews and final approval passes, with
+  adversarial fault-injection testing, fix-the-class verification and a full pass
+  against the base every round.
 ---
 
 # Review someone else's PR

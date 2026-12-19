@@ -80,7 +80,8 @@ changes. A complete skip has a reason, an incomplete review has limitations.
 Always select `code-reviewer`, `silent-failure-hunter`, `git-history` and `prior-pr-history`.
 Add `pr-test-analyzer` for tests, `type-design-analyzer` for types, `comment-analyzer` for docs or
 comments, and `security` for trust boundaries, parsing, auth or untrusted data.
-Caller-selected aspects restrict the selection. All eight prompts live in `agents/`.
+Caller-selected aspects restrict the selection. The eight role prompts are files in this skill's
+`agents/` folder, checked into this repository, not external skills.
 Cover every changed file with at least one role.
 
 Run roles in fresh sub-agents when available, otherwise apply each prompt inline. Give them only

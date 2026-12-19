@@ -94,7 +94,7 @@
     {
       "name": "review-pr",
       "plugin": "factory-reviewer",
-      "job": "review someone else's open source PR as drafts for the user to post",
+      "job": "review a PR the user did not write as drafts for the user to post",
       "load": "auto",
       "source": null,
       "modified": true
